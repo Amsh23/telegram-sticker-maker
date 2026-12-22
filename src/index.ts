@@ -7,22 +7,25 @@ import {
 } from "./pack-builder";
 import { SessionStore } from "./session-store";
 import { TelegramApi, TelegramApiError } from "./telegram-api";
+import { message } from "./messages";
 import {
-  BACK_MENU,
-  CONFIRM_NEW_PACK,
-  MAIN_MENU,
-  MAIN_MENU_TEXT,
-  SETTINGS_MENU,
+  adminStatsText,
+  backMenu,
+  confirmNewPack,
   completedPacksMenu,
   formatCountsText,
   formatLabel,
   helpText,
+  mainMenu,
+  mainMenuText,
+  settingsMenu,
   settingsText,
   successText
 } from "./telegram-ui";
 import type {
   CompletedPackRecord,
   Env,
+  Language,
   SessionRecord,
   StickerItem,
   TelegramCallbackQuery,
@@ -38,9 +41,11 @@ const BOT_COMMANDS = [
   { command: "cancel", description: "لغو جمع‌آوری" },
   { command: "count", description: "آمار استیکرها" },
   { command: "mypacks", description: "پک‌های ساخته‌شده" },
+  { command: "export", description: "خروجی تاریخچه پک‌ها" },
   { command: "help", description: "راهنما" },
   { command: "settings", description: "تنظیمات" },
-  { command: "status", description: "وضعیت فعلی" }
+  { command: "status", description: "وضعیت فعلی" },
+  { command: "adminstats", description: "آمار سراسری admin" }
 ];
 
 export class StickerSession extends DurableObject<Env> {
@@ -194,8 +199,20 @@ export class StickerSession extends DurableObject<Env> {
       await this.showMyPacks(chatId);
       return;
     }
+    if (command === "/export") {
+      await this.exportHistory(chatId);
+      return;
+    }
+    if (command === "/adminstats") {
+      await this.showAdminStats(chatId);
+      return;
+    }
     if (command === "/help") {
-      await this.sendMessage(chatId, helpText(), BACK_MENU);
+      await this.sendMessage(
+        chatId,
+        helpText(this.language(chatId)),
+        this.back(chatId)
+      );
       return;
     }
     if (command === "/settings") {
@@ -238,8 +255,8 @@ export class StickerSession extends DurableObject<Env> {
     if (text.startsWith("/")) {
       await this.sendMessage(
         chatId,
-        "دستور ناشناخته است. برای دیدن دستورات /help را بزن.",
-        BACK_MENU
+        this.t(chatId, "unknown_command"),
+        this.back(chatId)
       );
       return;
     }
@@ -247,8 +264,8 @@ export class StickerSession extends DurableObject<Env> {
     if (text) {
       await this.sendMessage(
         chatId,
-        "برای شروع /newpack را بزن، یا یک استیکر Forward کن.",
-        BACK_MENU
+        this.t(chatId, "no_session"),
+        this.back(chatId)
       );
     }
   }
@@ -308,11 +325,24 @@ export class StickerSession extends DurableObject<Env> {
       case "mypacks":
         await this.showMyPacks(chatId);
         break;
+      case "export_history":
+        await this.exportHistory(chatId);
+        break;
       case "help":
-        await this.sendMessage(chatId, helpText(), BACK_MENU);
+        await this.sendMessage(
+          chatId,
+          helpText(this.language(chatId)),
+          this.back(chatId)
+        );
         break;
       case "settings":
         await this.showSettings(chatId);
+        break;
+      case "lang_fa":
+        await this.setLanguage(chatId, "fa");
+        break;
+      case "lang_en":
+        await this.setLanguage(chatId, "en");
         break;
       case "status":
         await this.showStatus(chatId);
@@ -323,14 +353,19 @@ export class StickerSession extends DurableObject<Env> {
       default:
         await this.sendMessage(
           chatId,
-          "این گزینه دیگر قابل استفاده نیست.",
-          BACK_MENU
+          this.t(chatId, "unknown_command"),
+          this.back(chatId)
         );
     }
   }
 
   private async showMainMenu(chatId: number): Promise<void> {
-    await this.sendMessage(chatId, MAIN_MENU_TEXT, MAIN_MENU);
+    const language = this.language(chatId);
+    await this.sendMessage(
+      chatId,
+      mainMenuText(language),
+      mainMenu(language)
+    );
   }
 
   private async startNewPack(
@@ -345,8 +380,8 @@ export class StickerSession extends DurableObject<Env> {
     ) {
       await this.sendMessage(
         chatId,
-        "یک پک فعلی در حال جمع‌آوری است. آیا می‌خواهی آن را لغو و پک جدیدی شروع کنی؟",
-        CONFIRM_NEW_PACK
+        this.t(chatId, "collection_active"),
+        confirmNewPack(this.language(chatId))
       );
       return;
     }
@@ -358,8 +393,8 @@ export class StickerSession extends DurableObject<Env> {
     ) {
       await this.sendMessage(
         chatId,
-        "پک فعلی در حال ساخته شدن است. لطفاً کمی صبر کن.",
-        BACK_MENU
+        this.t(chatId, "pack_in_progress"),
+        this.back(chatId)
       );
       return;
     }
@@ -380,8 +415,8 @@ export class StickerSession extends DurableObject<Env> {
     ) {
       await this.sendMessage(
         chatId,
-        "پک فعلی در حال ساخته شدن است. لطفاً صبر کن.",
-        BACK_MENU
+        this.t(chatId, "pack_in_progress"),
+        this.back(chatId)
       );
       return;
     }
@@ -389,8 +424,8 @@ export class StickerSession extends DurableObject<Env> {
     if (current?.phase === "collecting") {
       await this.sendMessage(
         chatId,
-        "یک collection فعال داری. برای افزودن به پک، ابتدا /cancel را بزن.",
-        BACK_MENU
+        this.t(chatId, "active_collection_append"),
+        this.back(chatId)
       );
       return;
     }
@@ -403,9 +438,8 @@ export class StickerSession extends DurableObject<Env> {
 
     await this.sendMessage(
       chatId,
-      "لینک پک Telegram را بفرست.\n\n" +
-      "مثال:\nhttps://t.me/addstickers/PackName_by_BotUsername",
-      BACK_MENU
+      this.t(chatId, "link_prompt"),
+      this.back(chatId)
     );
   }
 
@@ -419,8 +453,8 @@ export class StickerSession extends DurableObject<Env> {
     if (!packName) {
       await this.sendMessage(
         chatId,
-        "لینک پک معتبر نیست. لینک t.me/addstickers/... را بفرست.",
-        BACK_MENU
+        this.t(chatId, "invalid_link"),
+        this.back(chatId)
       );
       return;
     }
@@ -431,8 +465,8 @@ export class StickerSession extends DurableObject<Env> {
       if (set.sticker_type !== "regular") {
         await this.sendMessage(
           chatId,
-          "این پک از نوع mask یا custom emoji است و قابل افزودن نیست.",
-          BACK_MENU
+          this.t(chatId, "pack_not_regular"),
+          this.back(chatId)
         );
         return;
       }
@@ -440,8 +474,8 @@ export class StickerSession extends DurableObject<Env> {
       if (set.stickers.length >= 120) {
         await this.sendMessage(
           chatId,
-          "این پک به سقف ۱۲۰ استیکر Telegram رسیده است.",
-          BACK_MENU
+          this.t(chatId, "pack_full"),
+          this.back(chatId)
         );
         return;
       }
@@ -463,18 +497,18 @@ export class StickerSession extends DurableObject<Env> {
 
       await this.sendMessage(
         chatId,
-        `✅ پک پیدا شد: ${set.title}\n\n` +
-        `📦 تعداد فعلی: ${set.stickers.length}/120\n` +
-        "اکنون استیکرهای جدید را Forward کن.\n" +
-        "بعد از ۱۰ ثانیه بی‌حرکتی، استیکرها به همین پک اضافه می‌شوند.",
-        BACK_MENU
+        this.t(chatId, "pack_found", {
+          title: set.title,
+          count: set.stickers.length
+        }),
+        this.back(chatId)
       );
     } catch (error) {
       logError("get_sticker_set_failed", error);
       await this.sendMessage(
         chatId,
-        "پک پیدا نشد یا قابل دسترسی نیست. لینک را بررسی کن.",
-        BACK_MENU
+        this.t(chatId, "pack_not_found"),
+        this.back(chatId)
       );
     }
   }
@@ -489,8 +523,8 @@ export class StickerSession extends DurableObject<Env> {
     if (pack.sticker_count >= 120) {
       await this.sendMessage(
         chatId,
-        "این پک به سقف ۱۲۰ استیکر Telegram رسیده و امکان افزودن بیشتر ندارد.",
-        BACK_MENU
+        this.t(chatId, "pack_full"),
+        this.back(chatId)
       );
       return;
     }
@@ -502,8 +536,8 @@ export class StickerSession extends DurableObject<Env> {
     ) {
       await this.sendMessage(
         chatId,
-        "پک فعلی در حال ساخته شدن است. لطفاً صبر کن.",
-        BACK_MENU
+        this.t(chatId, "pack_in_progress"),
+        this.back(chatId)
       );
       return;
     }
@@ -511,8 +545,8 @@ export class StickerSession extends DurableObject<Env> {
     if (current?.phase === "collecting") {
       await this.sendMessage(
         chatId,
-        "یک collection فعال داری. برای شروع افزودن، ابتدا /cancel را بزن.",
-        BACK_MENU
+        this.t(chatId, "active_collection_append"),
+        this.back(chatId)
       );
       return;
     }
@@ -525,10 +559,8 @@ export class StickerSession extends DurableObject<Env> {
 
     await this.sendMessage(
       chatId,
-      `➕ افزودن به پک «${pack.title}» شروع شد.\n\n` +
-      "استیکرهای جدید را Forward کن.\n" +
-      "بعد از ۱۰ ثانیه بی‌حرکتی، استیکرها به همین پک اضافه می‌شوند.",
-      BACK_MENU
+      this.t(chatId, "append_started", { title: pack.title }),
+      this.back(chatId)
     );
   }
 
@@ -544,8 +576,8 @@ export class StickerSession extends DurableObject<Env> {
     ) {
       await this.sendMessage(
         chatId,
-        "پک فعلی در حال ساخته شدن است و قابل جایگزینی نیست.",
-        BACK_MENU
+        this.t(chatId, "pack_in_progress"),
+        this.back(chatId)
       );
       return;
     }
@@ -554,9 +586,7 @@ export class StickerSession extends DurableObject<Env> {
     this.store.resetSession(userId, chatId);
     await this.sendMessage(
       chatId,
-      "🆕 پک جدید شروع شد.\n\n" +
-      "عنوان پک را بفرست.\n" +
-      "حداکثر ۶۴ کاراکتر."
+      this.t(chatId, "title_prompt")
     );
   }
 
@@ -570,15 +600,18 @@ export class StickerSession extends DurableObject<Env> {
       if (result.reason === "too_long") {
         await this.sendMessage(
           chatId,
-          "عنوان پک باید حداکثر ۶۴ کاراکتر باشد."
+          this.t(chatId, "title_too_long")
         );
       } else if (result.reason === "command") {
         await this.sendMessage(
           chatId,
-          "لطفاً عنوان پک را به‌صورت متن معمولی بفرست."
+          this.t(chatId, "title_command")
         );
       } else {
-        await this.sendMessage(chatId, "عنوان پک نمی‌تواند خالی باشد.");
+        await this.sendMessage(
+          chatId,
+          this.t(chatId, "title_empty")
+        );
       }
       return;
     }
@@ -586,10 +619,8 @@ export class StickerSession extends DurableObject<Env> {
     this.store.setTitle(result.title);
     await this.sendMessage(
       chatId,
-      `✅ عنوان ذخیره شد: ${result.title}\n\n` +
-      "اکنون استیکرها را Forward کن.\n" +
-      "۱۰ ثانیه بعد از آخرین استیکر پک ساخته می‌شود.",
-      BACK_MENU
+      this.t(chatId, "title_saved", { title: result.title }),
+      this.back(chatId)
     );
   }
 
@@ -602,8 +633,8 @@ export class StickerSession extends DurableObject<Env> {
     ) {
       await this.sendMessage(
         chatId,
-        "برای تغییر عنوان ابتدا /newpack را بزن.",
-        BACK_MENU
+        this.t(chatId, "no_session"),
+        this.back(chatId)
       );
       return;
     }
@@ -611,8 +642,8 @@ export class StickerSession extends DurableObject<Env> {
     if (session.mode === "append") {
       await this.sendMessage(
         chatId,
-        "در حالت افزودن به پک، عنوان پک قبلی قابل تغییر نیست.",
-        BACK_MENU
+        this.t(chatId, "title_change_forbidden"),
+        this.back(chatId)
       );
       return;
     }
@@ -620,7 +651,7 @@ export class StickerSession extends DurableObject<Env> {
     this.store.setWaitingForTitle();
     await this.sendMessage(
       chatId,
-      "عنوان جدید پک را بفرست.\nحداکثر ۶۴ کاراکتر."
+      this.t(chatId, "title_change_prompt")
     );
   }
 
@@ -634,8 +665,8 @@ export class StickerSession extends DurableObject<Env> {
     if (!session) {
       await this.sendMessage(
         chatId,
-        "برای شروع /newpack را بزن.",
-        BACK_MENU
+        this.t(chatId, "no_session"),
+        this.back(chatId)
       );
       return;
     }
@@ -643,8 +674,8 @@ export class StickerSession extends DurableObject<Env> {
     if (session.waiting_for_title || !session.title) {
       await this.sendMessage(
         chatId,
-        "ابتدا عنوان پک را بفرست.",
-        BACK_MENU
+        this.t(chatId, "no_title"),
+        this.back(chatId)
       );
       return;
     }
@@ -652,8 +683,8 @@ export class StickerSession extends DurableObject<Env> {
     if (session.phase !== "collecting") {
       await this.sendMessage(
         chatId,
-        "پک فعلی در حال ساخته شدن است. لطفاً صبر کن.",
-        BACK_MENU
+        this.t(chatId, "pack_in_progress"),
+        this.back(chatId)
       );
       return;
     }
@@ -661,8 +692,8 @@ export class StickerSession extends DurableObject<Env> {
     if (sticker.type && sticker.type !== "regular") {
       await this.sendMessage(
         chatId,
-        "این استیکر Mask یا Custom Emoji است و در نسخه فعلی پشتیبانی نمی‌شود.",
-        BACK_MENU
+        this.t(chatId, "sticker_not_regular"),
+        this.back(chatId)
       );
       return;
     }
@@ -680,8 +711,8 @@ export class StickerSession extends DurableObject<Env> {
     if (reachedLimit) {
       await this.sendMessage(
         chatId,
-        "سقف ۱۲۰ استیکر این پک پر شده است. /done را بزن.",
-        BACK_MENU
+        this.t(chatId, "limit_reached"),
+        this.back(chatId)
       );
       return;
     }
@@ -697,8 +728,8 @@ export class StickerSession extends DurableObject<Env> {
     if (!this.store.addSticker(item)) {
       await this.sendMessage(
         chatId,
-        "⚠️ این استیکر قبلاً اضافه شده است.",
-        BACK_MENU
+        this.t(chatId, "duplicate_sticker"),
+        this.back(chatId)
       );
       return;
     }
@@ -708,11 +739,11 @@ export class StickerSession extends DurableObject<Env> {
     const updatedCounts = this.store.getFormatCounts();
     await this.sendMessage(
       chatId,
-      `✅ استیکر اضافه شد.\n\n` +
-      `📦 مجموع: ${updatedCounts.total}\n` +
-      `🎨 فرمت: ${formatLabel(item.format)}\n\n` +
-      "برای ساخت فوری /done را بزن.",
-      BACK_MENU
+      this.t(chatId, "sticker_added", {
+        count: updatedCounts.total,
+        format: formatLabel(item.format, this.language(chatId))
+      }),
+      this.back(chatId)
     );
   }
 
@@ -725,8 +756,8 @@ export class StickerSession extends DurableObject<Env> {
     if (!session) {
       await this.sendMessage(
         chatId ?? 0,
-        "پک فعالی وجود ندارد. برای شروع /newpack را بزن.",
-        BACK_MENU
+        this.t(chatId ?? 0, "no_active_collection"),
+        this.back(chatId ?? 0)
       );
       return;
     }
@@ -738,8 +769,8 @@ export class StickerSession extends DurableObject<Env> {
     ) {
       await this.sendMessage(
         session.chat_id,
-        "پک در حال ساخته شدن است. لطفاً صبر کن.",
-        BACK_MENU
+        this.t(session.chat_id, "pack_in_progress"),
+        this.back(session.chat_id)
       );
       return;
     }
@@ -752,8 +783,8 @@ export class StickerSession extends DurableObject<Env> {
     if (!session.title) {
       await this.sendMessage(
         session.chat_id,
-        "ابتدا عنوان پک را بفرست.",
-        BACK_MENU
+        this.t(session.chat_id, "no_title"),
+        this.back(session.chat_id)
       );
       return;
     }
@@ -761,8 +792,8 @@ export class StickerSession extends DurableObject<Env> {
     if (this.store.getStickerCount() === 0) {
       await this.sendMessage(
         session.chat_id,
-        "هنوز استیکری اضافه نشده است.",
-        BACK_MENU
+        this.t(session.chat_id, "no_stickers"),
+        this.back(session.chat_id)
       );
       return;
     }
@@ -772,15 +803,19 @@ export class StickerSession extends DurableObject<Env> {
 
     await this.sendMessage(
       session.chat_id,
-      (session.mode === "append"
-        ? "⏳ در حال افزودن استیکرها به پک...\n"
-        : "⏳ در حال ساخت پک...\n") +
-      `📦 تعداد استیکرها: ${this.store.getStickerCount()}`
+      session.mode === "append"
+        ? this.t(session.chat_id, "building", {
+            count: this.store.getStickerCount()
+          })
+        : this.t(session.chat_id, "building", {
+            count: this.store.getStickerCount()
+          })
     );
 
     try {
       const creatingSession = this.store.setPhase("creating");
       const completed = await this.packBuilder.build(creatingSession);
+      await this.recordStats(creatingSession, completed);
       const completedSession = this.store.getSession();
 
       if (!completedSession) {
@@ -790,10 +825,11 @@ export class StickerSession extends DurableObject<Env> {
       await this.sendMessage(
         completedSession.chat_id,
         successText(
+          this.language(completedSession.chat_id),
           completedSession.title ?? "Sticker Pack",
           completed
         ),
-        BACK_MENU
+        this.back(completedSession.chat_id)
       );
 
       this.store.markSuccessSent();
@@ -810,11 +846,8 @@ export class StickerSession extends DurableObject<Env> {
 
       await this.sendMessage(
         session.chat_id,
-        (session.mode === "append"
-          ? "❌ افزودن به پک ناموفق بود.\n\n"
-          : "❌ ساخت پک ناموفق بود.\n\n") +
-        "اطلاعات جمع‌آوری‌شده حفظ شده است. دوباره /done را بزن.",
-        BACK_MENU
+        this.t(session.chat_id, "build_failed"),
+        this.back(session.chat_id)
       );
     }
   }
@@ -832,12 +865,51 @@ export class StickerSession extends DurableObject<Env> {
 
     await this.sendMessage(
       session.chat_id,
-      successText(session.title ?? "Sticker Pack", packs),
-      BACK_MENU
+      successText(
+        this.language(session.chat_id),
+        session.title ?? "Sticker Pack",
+        packs
+      ),
+      this.back(session.chat_id)
     );
     this.store.markSuccessSent();
     this.store.clearSession();
     await this.ctx.storage.deleteAlarm();
+  }
+
+  private async recordStats(
+    session: SessionRecord,
+    completed: CompletedPackRecord[]
+  ): Promise<void> {
+    const counts = this.store.getFormatCounts();
+
+    try {
+      const stub = this.env.STATS.get(
+        this.env.STATS.idFromName("global")
+      );
+      const response = await stub.fetch(
+        "https://stats.internal/record",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            action: "record",
+            user_id: session.user_id,
+            collection_id: session.collection_id,
+            sticker_count: counts.total,
+            pack_count: completed.length,
+            static_count: counts.static,
+            animated_count: counts.animated,
+            video_count: counts.video
+          })
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error("Stats record failed");
+      }
+    } catch (error) {
+      logError("stats_record_failed", error);
+    }
   }
 
   private async cancelCollection(chatId: number): Promise<void> {
@@ -850,8 +922,8 @@ export class StickerSession extends DurableObject<Env> {
     ) {
       await this.sendMessage(
         chatId,
-        "پک در حال ساخته شدن است و نمی‌توان آن را لغو کرد.",
-        BACK_MENU
+        this.t(chatId, "pack_in_progress"),
+        this.back(chatId)
       );
       return;
     }
@@ -859,8 +931,8 @@ export class StickerSession extends DurableObject<Env> {
     if (!session) {
       await this.sendMessage(
         chatId,
-        "پک فعالی برای لغو وجود ندارد.",
-        BACK_MENU
+        this.t(chatId, "no_collection_cancel"),
+        this.back(chatId)
       );
       return;
     }
@@ -869,8 +941,8 @@ export class StickerSession extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     await this.sendMessage(
       chatId,
-      "🗑 جمع‌آوری لغو شد.",
-      BACK_MENU
+      this.t(chatId, "collection_cancelled"),
+      this.back(chatId)
     );
   }
 
@@ -879,8 +951,8 @@ export class StickerSession extends DurableObject<Env> {
     if (!session) {
       await this.sendMessage(
         chatId,
-        "پک فعالی وجود ندارد.",
-        BACK_MENU
+        this.t(chatId, "no_active_collection"),
+        this.back(chatId)
       );
       return;
     }
@@ -889,12 +961,13 @@ export class StickerSession extends DurableObject<Env> {
     await this.sendMessage(
       chatId,
       formatCountsText(
+        this.language(chatId),
         counts.total,
         counts.static,
         counts.animated,
         counts.video
       ),
-      BACK_MENU
+      this.back(chatId)
     );
   }
 
@@ -904,32 +977,113 @@ export class StickerSession extends DurableObject<Env> {
     if (packs.length === 0) {
       await this.sendMessage(
         chatId,
-        "هنوز پک ساخته‌شده‌ای ثبت نشده است.",
-        BACK_MENU
+        this.t(chatId, "no_packs"),
+        this.back(chatId)
       );
       return;
     }
 
     const lines = packs.map(pack =>
-      `${formatLabel(pack.format)} — ${pack.title}\n${pack.link}`
+      `${formatLabel(pack.format, this.language(chatId))} — ${pack.title}\n${pack.link}`
     );
 
     await this.sendMessage(
       chatId,
-      "📚 پک‌های ساخته‌شده:\n\n" +
-      `${lines.join("\n\n")}\n\n` +
-      "روی «➕» هر پک بزن تا استیکرهای جدید به آن اضافه شوند.",
-      completedPacksMenu(packs)
+      this.t(chatId, "pack_list", {
+        packs: lines.join("\n\n")
+      }),
+      completedPacksMenu(packs, this.language(chatId))
     );
   }
 
   private async showSettings(chatId: number): Promise<void> {
-    this.store.getSettings();
+    const language = this.language(chatId);
     await this.sendMessage(
       chatId,
-      settingsText(),
-      SETTINGS_MENU
+      settingsText(language),
+      settingsMenu(language)
     );
+  }
+
+  private async exportHistory(chatId: number): Promise<void> {
+    const packs = this.store.getCompletedPacks(100);
+
+    if (packs.length === 0) {
+      await this.sendMessage(
+        chatId,
+        this.t(chatId, "export_empty"),
+        this.back(chatId)
+      );
+      return;
+    }
+
+    const content = JSON.stringify({
+      exported_at: new Date().toISOString(),
+      total_packs: packs.length,
+      packs
+    }, null, 2);
+
+    await this.api.sendDocument(
+      chatId,
+      `sticker-history-${Date.now()}.json`,
+      content
+    );
+
+    await this.sendMessage(
+      chatId,
+      this.t(chatId, "export_sent"),
+      this.back(chatId)
+    );
+  }
+
+  private async showAdminStats(chatId: number): Promise<void> {
+    if (String(chatId) !== this.env.ADMIN_USER_ID) {
+      await this.sendMessage(
+        chatId,
+        this.t(chatId, "admin_unauthorized"),
+        this.back(chatId)
+      );
+      return;
+    }
+
+    const stub = this.env.STATS.get(
+      this.env.STATS.idFromName("global")
+    );
+    const response = await stub.fetch(
+      "https://stats.internal/get",
+      {
+        method: "POST",
+        body: JSON.stringify({ action: "get" })
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error("Stats request failed");
+    }
+
+    const stats = await response.json() as {
+      users: number;
+      collections: number;
+      packs: number;
+      stickers: number;
+      static: number;
+      animated: number;
+      video: number;
+    };
+
+    await this.sendMessage(
+      chatId,
+      adminStatsText(this.language(chatId), stats),
+      this.back(chatId)
+    );
+  }
+
+  private async setLanguage(
+    chatId: number,
+    language: Language
+  ): Promise<void> {
+    this.store.setLanguage(chatId, language);
+    await this.showSettings(chatId);
   }
 
   private async showStatus(chatId: number): Promise<void> {
@@ -938,8 +1092,8 @@ export class StickerSession extends DurableObject<Env> {
     if (!session) {
       await this.sendMessage(
         chatId,
-        "پک فعالی وجود ندارد.",
-        BACK_MENU
+        this.t(chatId, "no_active_collection"),
+        this.back(chatId)
       );
       return;
     }
@@ -948,17 +1102,28 @@ export class StickerSession extends DurableObject<Env> {
       const counts = this.store.getFormatCounts();
       await this.sendMessage(
         chatId,
-        `📊 وضعیت جمع‌آوری\n\n` +
+        (this.language(chatId) === "fa"
+          ? "📊 وضعیت جمع‌آوری\n\n"
+          : "📊 Collection status\n\n") +
         (session.mode === "append"
-          ? `افزودن به پک: ${session.target_pack_title ?? session.title}\n`
-          : `عنوان: ${session.title ?? "هنوز مشخص نشده"}\n`) +
+          ? (this.language(chatId) === "fa"
+              ? "افزودن به پک: "
+              : "Appending to: ") +
+            (session.target_pack_title ?? session.title) + "\n"
+          : (this.language(chatId) === "fa"
+              ? "عنوان: "
+              : "Title: ") +
+            (session.title ?? (this.language(chatId) === "fa"
+              ? "هنوز مشخص نشده"
+              : "Not set")) + "\n") +
         formatCountsText(
+          this.language(chatId),
           counts.total,
           counts.static,
           counts.animated,
           counts.video
         ),
-        BACK_MENU
+        this.back(chatId)
       );
       return;
     }
@@ -966,17 +1131,16 @@ export class StickerSession extends DurableObject<Env> {
     if (session.phase === "failed") {
       await this.sendMessage(
         chatId,
-        "❌ ساخت پک ناموفق بود.\n" +
-        "اطلاعات حفظ شده است. برای تلاش دوباره /done را بزن.",
-        BACK_MENU
+        this.t(chatId, "status_failed"),
+        this.back(chatId)
       );
       return;
     }
 
     await this.sendMessage(
       chatId,
-      "⏳ پک در حال ساخته شدن است.",
-      BACK_MENU
+      this.t(chatId, "status_building"),
+      this.back(chatId)
     );
   }
 
@@ -986,6 +1150,22 @@ export class StickerSession extends DurableObject<Env> {
     replyMarkup?: Parameters<TelegramApi["sendMessage"]>[2]
   ): Promise<void> {
     await this.api.sendMessage(chatId, text, replyMarkup);
+  }
+
+  private language(chatId: number): Language {
+    return this.store.getSettings(chatId).interface_language;
+  }
+
+  private t(
+    chatId: number,
+    key: Parameters<typeof message>[1],
+    values?: Parameters<typeof message>[2]
+  ): string {
+    return message(this.language(chatId), key, values);
+  }
+
+  private back(chatId: number) {
+    return backMenu(this.language(chatId));
   }
 
 }
@@ -1130,3 +1310,4 @@ function logError(event: string, error: unknown): void {
 }
 
 export { BOT_COMMANDS };
+export { StatsStore } from "./stats-store";

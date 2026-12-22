@@ -31,6 +31,9 @@ The production Worker runs on Cloudflare Workers and does not require a local PC
 - Creates one unified pack for a collection, including static, animated, and video stickers.
 - Allows users to add new stickers to a previously completed pack.
 - Allows users to paste a `t.me/addstickers/...` link to append to any accessible regular pack.
+- Supports Persian and English interface languages.
+- Exports completed pack history as a JSON document.
+- Provides restricted global admin statistics.
 - Keeps a completed pack history in Durable Object storage.
 - Stores the Telegram pack name, title, format, count, and link.
 - Resumes partial pack creation using `getStickerSet`.
@@ -57,9 +60,11 @@ The production Worker runs on Cloudflare Workers and does not require a local PC
 | `/cancel` | Cancel collection while it is not being created |
 | `/count` | Show collected sticker statistics |
 | `/mypacks` | Show previously completed packs |
+| `/export` | Export completed pack history as JSON |
 | `/help` | Show instructions |
 | `/settings` | Show current interface and collection settings |
 | `/status` | Show current collection status |
+| `/adminstats` | Show global admin statistics (admin user only) |
 
 The main menu contains buttons for new collection, status, count, completed packs, help, and settings.
 
@@ -104,6 +109,14 @@ The Worker:
 - `completed_packs` — completed Telegram pack records
 - `processed_updates` — webhook update deduplication
 - `settings` — current interface settings
+
+The `STATS` Durable Object stores global totals:
+
+- Unique users
+- Completed collections
+- Completed packs
+- Added stickers
+- Static, animated, and video counts
 
 ## Sticker format behavior
 
@@ -170,6 +183,22 @@ The bot also accepts a direct pack link:
 5. Send `/done` or wait ten seconds.
 
 The bot only accepts regular packs. Mask and custom emoji packs are rejected. The Telegram limit of 120 stickers per regular set remains enforced.
+
+### Language settings
+
+The `/settings` menu supports Persian and English. The selected language is persisted in Durable Object SQLite storage.
+
+### History export
+
+Send `/export` or use the export button in `/mypacks`. The bot sends a JSON document containing:
+
+- Export timestamp
+- Total completed packs
+- Pack name, title, format, sticker count, link, and creation timestamp
+
+### Admin statistics
+
+`/adminstats` is restricted to the Telegram User ID stored in the `ADMIN_USER_ID` Cloudflare secret. It reports global collection, pack, sticker, format, and unique-user totals.
 
 ### Failed creation
 
@@ -259,6 +288,7 @@ Set the production secrets with Wrangler:
 npx wrangler secret put BOT_TOKEN
 npx wrangler secret put BOT_USERNAME
 npx wrangler secret put WEBHOOK_SECRET
+npx wrangler secret put ADMIN_USER_ID
 ```
 
 `BOT_TOKEN` and `WEBHOOK_SECRET` must be treated as secrets. `BOT_USERNAME` is the bot username without `@`.
@@ -268,7 +298,9 @@ The Worker uses only:
 - `BOT_TOKEN`
 - `BOT_USERNAME`
 - `WEBHOOK_SECRET`
+- `ADMIN_USER_ID`
 - `SESSIONS` Durable Object binding
+- `STATS` Durable Object binding
 
 `WORKER_URL` is used only by `setup-webhook.ps1` and is not a Worker binding.
 

@@ -2,10 +2,13 @@ export interface Env {
   BOT_TOKEN: string;
   BOT_USERNAME: string;
   WEBHOOK_SECRET: string;
+  ADMIN_USER_ID: string;
   SESSIONS: DurableObjectNamespace;
+  STATS: DurableObjectNamespace;
 }
 
 export type StickerFormat = "static" | "animated" | "video";
+export type Language = "fa" | "en";
 export type PackFormat = StickerFormat | "mixed";
 export type StickerType = "regular" | "mask" | "custom_emoji";
 export type CollectionMode = "create" | "append";

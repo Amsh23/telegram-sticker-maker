@@ -57,9 +57,11 @@ $commands = @(
     @{ command = "cancel"; description = "لغو جمع‌آوری" }
     @{ command = "count"; description = "آمار استیکرها" }
     @{ command = "mypacks"; description = "پک‌های ساخته‌شده" }
+    @{ command = "export"; description = "خروجی تاریخچه پک‌ها" }
     @{ command = "help"; description = "راهنما" }
     @{ command = "settings"; description = "تنظیمات" }
     @{ command = "status"; description = "وضعیت فعلی" }
+    @{ command = "adminstats"; description = "آمار سراسری admin" }
 )
 
 $commandsBody = @{

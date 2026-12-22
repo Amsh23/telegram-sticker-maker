@@ -2,6 +2,7 @@ import type {
   CompletedPackRecord,
   CollectionMode,
   CollectionPhase,
+  Language,
   PackFormat,
   PackPartRecord,
   SessionRecord,
@@ -644,30 +645,41 @@ export class SessionStore {
     });
   }
 
-  getSettings(): {
-    interface_language: "fa";
+  getSettings(userId: number): {
+    interface_language: Language;
     auto_finalize: boolean;
   } {
     this.storage.sql.exec(`
       INSERT OR IGNORE INTO settings (
         user_id, interface_language, auto_finalize
       )
-      SELECT user_id, 'fa', 1 FROM session
-    `);
+      SELECT ?, 'fa', 1
+    `, userId);
 
     const row = this.storage.sql.exec<{
-      interface_language: "fa";
+      interface_language: Language;
       auto_finalize: number;
     }>(`
       SELECT interface_language, auto_finalize
       FROM settings
-      WHERE user_id = (SELECT user_id FROM session LIMIT 1)
-    `).toArray()[0];
+      WHERE user_id = ?
+    `, userId).toArray()[0];
 
     return {
-      interface_language: "fa",
+      interface_language:
+        row?.interface_language === "en" ? "en" : "fa",
       auto_finalize: row?.auto_finalize === 1
     };
+  }
+
+  setLanguage(userId: number, language: Language): void {
+    this.storage.sql.exec(`
+      INSERT INTO settings (
+        user_id, interface_language, auto_finalize
+      ) VALUES (?, ?, 1)
+      ON CONFLICT(user_id) DO UPDATE SET
+        interface_language = excluded.interface_language
+    `, userId, language);
   }
 
   private ensureColumn(

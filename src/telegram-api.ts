@@ -139,6 +139,93 @@ export class TelegramApi {
     );
   }
 
+  async callMultipart<T>(
+    method: string,
+    form: FormData,
+    attempts = 3
+  ): Promise<T> {
+    const url = `https://api.telegram.org/bot${this.env.BOT_TOKEN}/${method}`;
+    let lastError: TelegramApiError | null = null;
+
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        const response = await withTimeout(
+          this.fetchImpl(url, {
+            method: "POST",
+            body: form
+          }),
+          this.timeoutMs
+        );
+
+        let body: TelegramResponse;
+        try {
+          body = await response.json() as TelegramResponse;
+        } catch {
+          throw new TelegramApiError(
+            "INVALID_RESPONSE",
+            "Telegram returned an invalid response",
+            response.status
+          );
+        }
+
+        if (body.ok) {
+          return body.result as T;
+        }
+
+        const error = new TelegramApiError(
+          String(body.error_code ?? "TELEGRAM_ERROR"),
+          body.description || "Telegram request failed",
+          body.error_code ?? response.status,
+          typeof body.parameters?.retry_after === "number"
+            ? body.parameters.retry_after
+            : null
+        );
+
+        if (
+          attempt < attempts - 1 &&
+          (error.status === 429 || (error.status ?? 0) >= 500)
+        ) {
+          lastError = error;
+          await delay(error.retryAfter
+            ? error.retryAfter * 1000
+            : backoff(attempt));
+          continue;
+        }
+
+        throw error;
+      } catch (error) {
+        if (error instanceof TelegramApiError) {
+          if (
+            attempt < attempts - 1 &&
+            (error.code === "TIMEOUT" ||
+              error.code === "INVALID_RESPONSE")
+          ) {
+            lastError = error;
+            await delay(backoff(attempt));
+            continue;
+          }
+
+          throw error;
+        }
+
+        lastError = new TelegramApiError(
+          "NETWORK_ERROR",
+          "Unable to reach Telegram"
+        );
+
+        if (attempt < attempts - 1) {
+          await delay(backoff(attempt));
+          continue;
+        }
+      }
+    }
+
+    throw lastError ?? new TelegramApiError(
+      "NETWORK_ERROR",
+      "Unable to reach Telegram"
+    );
+  }
+
   sendMessage(
     chatId: number,
     text: string,
@@ -159,6 +246,22 @@ export class TelegramApi {
       callback_query_id: callbackQueryId,
       text
     });
+  }
+
+  sendDocument(
+    chatId: number,
+    filename: string,
+    content: string
+  ): Promise<unknown> {
+    const form = new FormData();
+    form.set("chat_id", String(chatId));
+    form.set(
+      "document",
+      new Blob([content], { type: "application/json" }),
+      filename
+    );
+
+    return this.callMultipart("sendDocument", form);
   }
 
   getStickerSet(name: string): Promise<TelegramStickerSet> {

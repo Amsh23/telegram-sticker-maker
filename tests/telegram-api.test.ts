@@ -81,4 +81,21 @@ describe("TelegramApi", () => {
     await expect(api.call("test", {})).resolves.toBe("ok");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
+
+  it("uploads JSON history as a multipart document", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        ok: true,
+        result: true
+      }), { status: 200 })
+    );
+
+    const api = new TelegramApi(env, fetchImpl, 100);
+    await api.sendDocument(123, "history.json", "{\"packs\":[]}");
+
+    const init = fetchImpl.mock.calls[0][1] as RequestInit;
+    const form = init.body as FormData;
+    expect(form.get("chat_id")).toBe("123");
+    expect(form.get("document")).toBeInstanceOf(Blob);
+  });
 });
