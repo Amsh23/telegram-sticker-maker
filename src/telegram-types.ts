@@ -1,0 +1,116 @@
+export interface Env {
+  BOT_TOKEN: string;
+  BOT_USERNAME: string;
+  WEBHOOK_SECRET: string;
+  SESSIONS: DurableObjectNamespace;
+}
+
+export type StickerFormat = "static" | "animated" | "video";
+export type StickerType = "regular" | "mask" | "custom_emoji";
+export type CollectionPhase =
+  | "collecting"
+  | "finalizing"
+  | "creating"
+  | "completed"
+  | "failed";
+
+export interface TelegramSticker {
+  file_id: string;
+  file_unique_id: string;
+  type?: StickerType;
+  is_animated?: boolean;
+  is_video?: boolean;
+  emoji?: string;
+}
+
+export interface TelegramMessage {
+  message_id: number;
+  chat: { id: number; type?: string };
+  from?: { id: number };
+  text?: string;
+  sticker?: TelegramSticker;
+}
+
+export interface TelegramCallbackQuery {
+  id: string;
+  from: { id: number };
+  message?: TelegramMessage;
+  data?: string;
+}
+
+export interface TelegramUpdate {
+  update_id: number;
+  message?: TelegramMessage;
+  callback_query?: TelegramCallbackQuery;
+}
+
+export interface StickerItem {
+  file_id: string;
+  unique_id: string;
+  format: StickerFormat;
+  emoji: string;
+  position: number;
+}
+
+export interface SessionRecord {
+  user_id: number;
+  chat_id: number;
+  collection_id: string;
+  title: string | null;
+  waiting_for_title: boolean;
+  phase: CollectionPhase;
+  last_activity: number;
+  created_at: number;
+  updated_at: number;
+  success_sent: boolean;
+  error_code: string | null;
+  error_message: string | null;
+}
+
+export interface PackPartRecord {
+  collection_id: string;
+  format: StickerFormat;
+  pack_name: string;
+  status: "pending" | "creating" | "completed" | "failed";
+  next_index: number;
+  sticker_count: number;
+  error_code: string | null;
+  error_message: string | null;
+  updated_at: number;
+}
+
+export interface CompletedPackRecord {
+  pack_name: string;
+  collection_id: string;
+  title: string;
+  format: StickerFormat;
+  sticker_count: number;
+  link: string;
+  created_at: number;
+}
+
+export interface TelegramStickerSet {
+  name: string;
+  title: string;
+  sticker_type: "regular" | "mask" | "custom_emoji";
+  stickers: Array<{
+    file_id: string;
+    file_unique_id: string;
+  }>;
+}
+
+export interface InputSticker {
+  sticker: string;
+  format: StickerFormat;
+  emoji_list: string[];
+}
+
+export interface InlineKeyboardButton {
+  text: string;
+  callback_data?: string;
+  url?: string;
+}
+
+export interface InlineKeyboardMarkup {
+  inline_keyboard: InlineKeyboardButton[][];
+}

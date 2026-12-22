@@ -34,7 +34,7 @@ if (!$TOKEN -or !$URL -or !$SECRET) {
 $body = @{
     url = $URL
     secret_token = $SECRET
-    allowed_updates = @("message")
+    allowed_updates = @("message", "callback_query")
 } | ConvertTo-Json -Compress
 
 $result = Invoke-RestMethod `
@@ -43,9 +43,38 @@ $result = Invoke-RestMethod `
     -ContentType "application/json" `
     -Body $body
 
-if ($result.ok) {
-    Write-Host "Webhook connected successfully!" -ForegroundColor Green
-    Write-Host "URL: $URL"
-} else {
+if (!$result.ok) {
     Write-Host "Webhook setup failed!" -ForegroundColor Red
+    exit 1
 }
+
+$commands = @(
+    @{ command = "start"; description = "نمایش منوی اصلی" }
+    @{ command = "newpack"; description = "شروع پک جدید" }
+    @{ command = "done"; description = "ساخت فوری پک" }
+    @{ command = "cancel"; description = "لغو جمع‌آوری" }
+    @{ command = "count"; description = "آمار استیکرها" }
+    @{ command = "mypacks"; description = "پک‌های ساخته‌شده" }
+    @{ command = "help"; description = "راهنما" }
+    @{ command = "settings"; description = "تنظیمات" }
+    @{ command = "status"; description = "وضعیت فعلی" }
+)
+
+$commandsBody = @{
+    commands = $commands
+} | ConvertTo-Json -Compress
+
+$commandsResult = Invoke-RestMethod `
+    -Uri "https://api.telegram.org/bot$TOKEN/setMyCommands" `
+    -Method Post `
+    -ContentType "application/json" `
+    -Body $commandsBody
+
+if (!$commandsResult.ok) {
+    Write-Host "Webhook connected, but command menu setup failed!" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Webhook connected successfully!" -ForegroundColor Green
+Write-Host "Command menu configured successfully!" -ForegroundColor Green
+Write-Host "URL: $URL"

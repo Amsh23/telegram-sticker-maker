@@ -1,535 +1,859 @@
-
 import { DurableObject } from "cloudflare:workers";
+import { PackBuilder, detectFormat, validateTitle } from "./pack-builder";
+import { SessionStore } from "./session-store";
+import { TelegramApi, TelegramApiError } from "./telegram-api";
+import {
+  BACK_MENU,
+  CONFIRM_NEW_PACK,
+  MAIN_MENU,
+  MAIN_MENU_TEXT,
+  SETTINGS_MENU,
+  formatCountsText,
+  formatLabel,
+  helpText,
+  settingsText,
+  successText
+} from "./telegram-ui";
+import type {
+  Env,
+  SessionRecord,
+  StickerItem,
+  TelegramCallbackQuery,
+  TelegramMessage,
+  TelegramUpdate
+} from "./telegram-types";
 
-interface Env {
-  BOT_TOKEN: string;
-  BOT_USERNAME: string;
-  WEBHOOK_SECRET: string;
-  SESSIONS: DurableObjectNamespace<StickerSession>;
-}
-
-type StickerFormat = "static" | "animated" | "video";
-
-interface StickerItem {
-  file_id: string;
-  unique_id: string;
-  format: StickerFormat;
-  emoji: string;
-}
-
-interface Session {
-  userId: number;
-  chatId: number;
-  title: string | null;
-  waitingForTitle: boolean;
-  stickers: StickerItem[];
-  lastActivity: number;
-}
-
-interface TelegramMessage {
-  message_id: number;
-  chat: { id: number };
-  from?: { id: number };
-  text?: string;
-  sticker?: {
-    file_id: string;
-    file_unique_id: string;
-    is_animated: boolean;
-    is_video: boolean;
-    emoji?: string;
-    type?: string;
-  };
-}
-
-interface TelegramUpdate {
-  update_id: number;
-  message?: TelegramMessage;
-}
-
-async function api(
-  env: Env,
-  method: string,
-  data: Record<string, unknown>
-): Promise<any> {
-  const url =
-    `https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`;
-
-  let response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data)
-  });
-
-  let result: any = await response.json();
-
-  // Handle Telegram rate limits
-  if (!result.ok && result.error_code === 429) {
-    const delay =
-      Number(result.parameters?.retry_after || 2);
-
-    await new Promise(resolve =>
-      setTimeout(resolve, delay * 1000)
-    );
-
-    response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data)
-    });
-
-    result = await response.json();
-  }
-
-  if (!result.ok) {
-    throw new Error(
-      result.description || `Telegram ${method} failed`
-    );
-  }
-
-  return result.result;
-}
-
-async function sendMessage(
-  env: Env,
-  chatId: number,
-  text: string
-) {
-  return api(env, "sendMessage", {
-    chat_id: chatId,
-    text
-  });
-}
-
-function detectFormat(
-  sticker: NonNullable<TelegramMessage["sticker"]>
-): StickerFormat {
-  if (sticker.is_video) return "video";
-  if (sticker.is_animated) return "animated";
-  return "static";
-}
-
-function createPackName(
-  userId: number,
-  botUsername: string
-): string {
-  const bot = botUsername.replace(/^@/, "").toLowerCase();
-
-  // Telegram name: English letters, numbers and underscores.
-  return `p${userId}_${Date.now()}_by_${bot}`;
-}
+const BOT_COMMANDS = [
+  { command: "start", description: "نمایش منوی اصلی" },
+  { command: "newpack", description: "شروع پک جدید" },
+  { command: "done", description: "ساخت فوری پک" },
+  { command: "cancel", description: "لغو جمع‌آوری" },
+  { command: "count", description: "آمار استیکرها" },
+  { command: "mypacks", description: "پک‌های ساخته‌شده" },
+  { command: "help", description: "راهنما" },
+  { command: "settings", description: "تنظیمات" },
+  { command: "status", description: "وضعیت فعلی" }
+];
 
 export class StickerSession extends DurableObject<Env> {
+  private readonly store: SessionStore;
+  private readonly api: TelegramApi;
+  private readonly packBuilder: PackBuilder;
 
-  private async getSession(): Promise<Session | null> {
-    return await this.ctx.storage.get<Session>("session")
-      || null;
-  }
+  constructor(
+    ctx: DurableObjectState<Env>,
+    env: Env
+  ) {
+    super(ctx, env);
+    this.store = new SessionStore(ctx.storage);
+    this.api = new TelegramApi(env);
+    this.packBuilder = new PackBuilder(
+      this.api,
+      this.store,
+      env.BOT_USERNAME
+    );
 
-  private async saveSession(session: Session) {
-    await this.ctx.storage.put("session", session);
-  }
+    ctx.blockConcurrencyWhile(async () => {
+      this.store.initialize();
+      await this.store.migrateLegacySession();
 
-  private async clearSession() {
-    await this.ctx.storage.delete("session");
-    await this.ctx.storage.deleteAlarm();
+      const session = this.store.getSession();
+      if (!session) return;
+
+      if (
+        session.phase === "collecting" &&
+        this.store.getStickerCount() > 0
+      ) {
+        await ctx.storage.setAlarm(
+          Math.max(
+            session.last_activity + 10_000,
+            Date.now() + 1_000
+          )
+        );
+      } else if (
+        session.phase === "finalizing" ||
+        session.phase === "creating" ||
+        session.phase === "completed"
+      ) {
+        await ctx.storage.setAlarm(Date.now() + 1_000);
+      }
+    });
   }
 
   async fetch(request: Request): Promise<Response> {
-    const update = await request.json() as TelegramUpdate;
+    try {
+      const update = await request.json() as TelegramUpdate;
 
-    const message = update.message;
-
-    if (!message?.from) {
-      return new Response("Ignored");
-    }
-
-    const userId = message.from.id;
-    const chatId = message.chat.id;
-
-    // Only private chats
-    if (userId !== chatId) {
-      return new Response("Ignored");
-    }
-
-    let session = await this.getSession();
-
-    const text = message.text?.trim() || "";
-
-    // START
-    if (text === "/start") {
-      session = {
-        userId,
-        chatId,
-        title: null,
-        waitingForTitle: true,
-        stickers: [],
-        lastActivity: Date.now()
-      };
-
-      await this.saveSession(session);
-
-      await sendMessage(
-        this.env,
-        chatId,
-        "👋 Welcome to Sticker Maker!\n\n" +
-        "First, send me your sticker pack name.\n\n" +
-        "You can use Persian or English for the title."
-      );
-
-      return new Response("OK");
-    }
-
-    // Initialize missing session
-    if (!session) {
-      await sendMessage(
-        this.env,
-        chatId,
-        "برای شروع دستور /start رو بفرست."
-      );
-
-      return new Response("OK");
-    }
-
-    // CANCEL
-    if (text === "/cancel") {
-      await this.clearSession();
-
-      await sendMessage(
-        this.env,
-        chatId,
-        "🗑 Sticker collection cancelled."
-      );
-
-      return new Response("OK");
-    }
-
-    // COUNT
-    if (text === "/count") {
-      const s = session.stickers;
-
-      const staticCount =
-        s.filter(x => x.format === "static").length;
-
-      const animatedCount =
-        s.filter(x => x.format === "animated").length;
-
-      const videoCount =
-        s.filter(x => x.format === "video").length;
-
-      await sendMessage(
-        this.env,
-        chatId,
-        `📦 Total: ${s.length}\n\n` +
-        `🖼 Static: ${staticCount}\n` +
-        `🎞 Animated: ${animatedCount}\n` +
-        `🎬 Video: ${videoCount}`
-      );
-
-      return new Response("OK");
-    }
-
-    // DONE
-    if (text === "/done") {
-      await this.finishCollection(session);
-      return new Response("OK");
-    }
-
-    // WAITING FOR PACK TITLE
-    if (session.waitingForTitle && text) {
-      if (text.startsWith("/")) {
-        await sendMessage(
-          this.env,
-          chatId,
-          "لطفاً اسم پک رو به‌صورت متن معمولی بفرست."
-        );
-
+      if (!this.store.claimUpdate(update.update_id)) {
         return new Response("OK");
       }
 
-      if (text.length > 64) {
-        await sendMessage(
-          this.env,
-          chatId,
-          "❌ اسم پک باید حداکثر ۶۴ کاراکتر باشه."
-        );
-
-        return new Response("OK");
+      try {
+        await this.handleUpdate(update);
+        this.store.markUpdateProcessed(update.update_id);
+      } catch (error) {
+        this.store.releaseUpdate(update.update_id);
+        throw error;
       }
-
-      session.title = text;
-      session.waitingForTitle = false;
-      session.lastActivity = Date.now();
-
-      await this.saveSession(session);
-
-      await sendMessage(
-        this.env,
-        chatId,
-        "✅ Pack name saved!\n\n" +
-        `📦 ${text}\n\n` +
-        "حالا استیکرها رو یکی‌یکی یا گروهی برام Forward کن.\n\n" +
-        "⏱️ بعد از ۱۰ ثانیه توقف، پک خودکار ساخته می‌شه.\n" +
-        "یا برای ساخت فوری /done رو بفرست."
-      );
 
       return new Response("OK");
+    } catch (error) {
+      logError("durable_object_request_failed", error);
+      return new Response("Internal Error", { status: 500 });
     }
-
-    // RECEIVE STICKER
-    if (message.sticker) {
-      if (session.waitingForTitle || !session.title) {
-        await sendMessage(
-          this.env,
-          chatId,
-          "اول با /start شروع کن و اسم پک رو مشخص کن."
-        );
-
-        return new Response("OK");
-      }
-
-      const sticker = message.sticker;
-
-      // Only regular stickers in this version
-      if (sticker.type && sticker.type !== "regular") {
-        await sendMessage(
-          this.env,
-          chatId,
-          "⚠️ این استیکر از نوع Mask یا Custom Emoji است. نسخه فعلی فقط پک‌های معمولی رو مدیریت می‌کنه."
-        );
-
-        return new Response("OK");
-      }
-
-      // Duplicate check
-      if (
-        session.stickers.some(
-          item => item.unique_id === sticker.file_unique_id
-        )
-      ) {
-        await sendMessage(
-          this.env,
-          chatId,
-          "⚠️ این استیکر قبلاً دریافت شده."
-        );
-
-        return new Response("OK");
-      }
-
-      // Telegram normal sticker set limit
-      if (session.stickers.length >= 120) {
-        await sendMessage(
-          this.env,
-          chatId,
-          "❌ سقف ۱۲۰ استیکر این پک پر شده. /done رو بزن تا پک ساخته بشه."
-        );
-
-        return new Response("OK");
-      }
-
-      const item: StickerItem = {
-        file_id: sticker.file_id,
-        unique_id: sticker.file_unique_id,
-        format: detectFormat(sticker),
-        emoji: sticker.emoji || "✨"
-      };
-
-      session.stickers.push(item);
-      session.lastActivity = Date.now();
-
-      await this.saveSession(session);
-
-      // Reset inactivity timer to 10 seconds
-      await this.ctx.storage.setAlarm(
-        Date.now() + 10_000
-      );
-
-      await sendMessage(
-        this.env,
-        chatId,
-        `✅ Sticker added!\n\n` +
-        `📦 Total: ${session.stickers.length}/120\n` +
-        `🎨 Format: ${item.format}\n\n` +
-        `برای ساخت فوری /done رو بزن.\n` +
-        `در غیر این صورت ۱۰ ثانیه بعد از آخرین استیکر، خودکار ساخته می‌شه.`
-      );
-
-      return new Response("OK");
-    }
-
-    return new Response("Ignored");
   }
 
-  // Automatic 10-second inactivity timer
   async alarm(): Promise<void> {
-    const session = await this.getSession();
+    const session = this.store.getSession();
+    if (!session) {
+      return;
+    }
 
-    if (!session || session.stickers.length === 0) {
+    if (
+      session.phase === "finalizing" ||
+      session.phase === "creating" ||
+      session.phase === "completed"
+    ) {
+      await this.finishCollection(undefined, true);
+      return;
+    }
+
+    if (
+      session.phase !== "collecting" ||
+      this.store.getStickerCount() === 0
+    ) {
       return;
     }
 
     const remaining =
-      session.lastActivity + 10_000 - Date.now();
+      session.last_activity + 10_000 - Date.now();
 
     if (remaining > 0) {
-      await this.ctx.storage.setAlarm(
-        Date.now() + remaining
-      );
-
+      await this.ctx.storage.setAlarm(Date.now() + remaining);
       return;
     }
 
-    await this.finishCollection(session);
+    await this.finishCollection();
   }
 
-  private async finishCollection(session: Session) {
-    const { userId, chatId, title, stickers } = session;
-
-    if (!title) {
-      await sendMessage(
-        this.env,
-        chatId,
-        "اول اسم پک رو مشخص کن."
-      );
-
+  private async handleUpdate(update: TelegramUpdate): Promise<void> {
+    if (update.message) {
+      await this.handleMessage(update.message);
       return;
     }
 
-    if (stickers.length === 0) {
-      await sendMessage(
-        this.env,
-        chatId,
-        "هنوز استیکری دریافت نکردم!"
-      );
+    if (update.callback_query) {
+      await this.handleCallbackQuery(update.callback_query);
+    }
+  }
 
+  private async handleMessage(message: TelegramMessage): Promise<void> {
+    const userId = message.from?.id;
+    const chatId = message.chat.id;
+
+    if (!userId || userId !== chatId) {
+      return;
+    }
+
+    const text = message.text?.trim() ?? "";
+    const command = normalizeCommand(text);
+
+    if (command === "/start") {
+      await this.showMainMenu(chatId);
+      return;
+    }
+    if (command === "/newpack") {
+      await this.startNewPack(userId, chatId);
+      return;
+    }
+    if (command === "/done") {
+      await this.finishCollection(chatId);
+      return;
+    }
+    if (command === "/cancel") {
+      await this.cancelCollection(chatId);
+      return;
+    }
+    if (command === "/count") {
+      await this.showCount(chatId);
+      return;
+    }
+    if (command === "/mypacks") {
+      await this.showMyPacks(chatId);
+      return;
+    }
+    if (command === "/help") {
+      await this.sendMessage(chatId, helpText(), BACK_MENU);
+      return;
+    }
+    if (command === "/settings") {
+      await this.showSettings(chatId);
+      return;
+    }
+    if (command === "/status") {
+      await this.showStatus(chatId);
+      return;
+    }
+
+    const session = this.store.getSession();
+    if (
+      session?.waiting_for_title &&
+      text &&
+      !text.startsWith("/")
+    ) {
+      await this.setTitle(chatId, text);
+      return;
+    }
+
+    if (message.sticker) {
+      await this.collectSticker(
+        userId,
+        chatId,
+        message.sticker
+      );
+      return;
+    }
+
+    if (text.startsWith("/")) {
+      await this.sendMessage(
+        chatId,
+        "دستور ناشناخته است. برای دیدن دستورات /help را بزن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (text) {
+      await this.sendMessage(
+        chatId,
+        "برای شروع /newpack را بزن، یا یک استیکر Forward کن.",
+        BACK_MENU
+      );
+    }
+  }
+
+  private async handleCallbackQuery(
+    query: TelegramCallbackQuery
+  ): Promise<void> {
+    const chatId = query.message?.chat.id;
+    const userId = query.from.id;
+
+    if (!chatId || userId !== chatId) {
+      return;
+    }
+
+    try {
+      await this.api.answerCallbackQuery(query.id);
+    } catch (error) {
+      logError("answer_callback_query_failed", error);
+    }
+
+    switch (query.data) {
+      case "main":
+        await this.showMainMenu(chatId);
+        break;
+      case "newpack":
+        await this.startNewPack(userId, chatId);
+        break;
+      case "newpack_confirm":
+        await this.resetCollection(userId, chatId);
+        break;
+      case "done":
+        await this.finishCollection(chatId);
+        break;
+      case "cancel":
+        await this.cancelCollection(chatId);
+        break;
+      case "count":
+        await this.showCount(chatId);
+        break;
+      case "mypacks":
+        await this.showMyPacks(chatId);
+        break;
+      case "help":
+        await this.sendMessage(chatId, helpText(), BACK_MENU);
+        break;
+      case "settings":
+        await this.showSettings(chatId);
+        break;
+      case "status":
+        await this.showStatus(chatId);
+        break;
+      case "set_title":
+        await this.requestTitleChange(chatId);
+        break;
+      default:
+        await this.sendMessage(
+          chatId,
+          "این گزینه دیگر قابل استفاده نیست.",
+          BACK_MENU
+        );
+    }
+  }
+
+  private async showMainMenu(chatId: number): Promise<void> {
+    await this.sendMessage(chatId, MAIN_MENU_TEXT, MAIN_MENU);
+  }
+
+  private async startNewPack(
+    userId: number,
+    chatId: number
+  ): Promise<void> {
+    const session = this.store.getSession();
+
+    if (
+      session &&
+      session.phase === "collecting" &&
+      (session.title || this.store.getStickerCount() > 0)
+    ) {
+      await this.sendMessage(
+        chatId,
+        "یک پک فعلی در حال جمع‌آوری است. آیا می‌خواهی آن را لغو و پک جدیدی شروع کنی؟",
+        CONFIRM_NEW_PACK
+      );
+      return;
+    }
+
+    if (
+      session &&
+      (session.phase === "finalizing" ||
+        session.phase === "creating")
+    ) {
+      await this.sendMessage(
+        chatId,
+        "پک فعلی در حال ساخته شدن است. لطفاً کمی صبر کن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    await this.resetCollection(userId, chatId);
+  }
+
+  private async resetCollection(
+    userId: number,
+    chatId: number
+  ): Promise<void> {
+    const current = this.store.getSession();
+    if (
+      current &&
+      (current.phase === "finalizing" ||
+        current.phase === "creating")
+    ) {
+      await this.sendMessage(
+        chatId,
+        "پک فعلی در حال ساخته شدن است و قابل جایگزینی نیست.",
+        BACK_MENU
+      );
       return;
     }
 
     await this.ctx.storage.deleteAlarm();
-
-    await sendMessage(
-      this.env,
+    this.store.resetSession(userId, chatId);
+    await this.sendMessage(
       chatId,
-      "⏳ Building your sticker pack...\n" +
-      `📦 ${stickers.length} stickers`
+      "🆕 پک جدید شروع شد.\n\n" +
+      "عنوان پک را بفرست.\n" +
+      "حداکثر ۶۴ کاراکتر."
+    );
+  }
+
+  private async setTitle(
+    chatId: number,
+    text: string
+  ): Promise<void> {
+    const result = validateTitle(text);
+
+    if (!result.valid) {
+      if (result.reason === "too_long") {
+        await this.sendMessage(
+          chatId,
+          "عنوان پک باید حداکثر ۶۴ کاراکتر باشد."
+        );
+      } else if (result.reason === "command") {
+        await this.sendMessage(
+          chatId,
+          "لطفاً عنوان پک را به‌صورت متن معمولی بفرست."
+        );
+      } else {
+        await this.sendMessage(chatId, "عنوان پک نمی‌تواند خالی باشد.");
+      }
+      return;
+    }
+
+    this.store.setTitle(result.title);
+    await this.sendMessage(
+      chatId,
+      `✅ عنوان ذخیره شد: ${result.title}\n\n` +
+      "اکنون استیکرها را Forward کن.\n" +
+      "۱۰ ثانیه بعد از آخرین استیکر پک ساخته می‌شود.",
+      BACK_MENU
+    );
+  }
+
+  private async requestTitleChange(chatId: number): Promise<void> {
+    const session = this.store.getSession();
+
+    if (
+      !session ||
+      session.phase !== "collecting"
+    ) {
+      await this.sendMessage(
+        chatId,
+        "برای تغییر عنوان ابتدا /newpack را بزن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    this.store.setWaitingForTitle();
+    await this.sendMessage(
+      chatId,
+      "عنوان جدید پک را بفرست.\nحداکثر ۶۴ کاراکتر."
+    );
+  }
+
+  private async collectSticker(
+    userId: number,
+    chatId: number,
+    sticker: NonNullable<TelegramMessage["sticker"]>
+  ): Promise<void> {
+    const session = this.store.getSession();
+
+    if (!session) {
+      await this.sendMessage(
+        chatId,
+        "برای شروع /newpack را بزن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (session.waiting_for_title || !session.title) {
+      await this.sendMessage(
+        chatId,
+        "ابتدا عنوان پک را بفرست.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (session.phase !== "collecting") {
+      await this.sendMessage(
+        chatId,
+        "پک فعلی در حال ساخته شدن است. لطفاً صبر کن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (sticker.type && sticker.type !== "regular") {
+      await this.sendMessage(
+        chatId,
+        "این استیکر Mask یا Custom Emoji است و در نسخه فعلی پشتیبانی نمی‌شود.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    const format = detectFormat(sticker);
+    const counts = this.store.getFormatCounts();
+    if (counts[format] >= 120) {
+      await this.sendMessage(
+        chatId,
+        "سقف ۱۲۰ استیکر برای هر فرمت پر شده است. /done را بزن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    const item: StickerItem = {
+      file_id: sticker.file_id,
+      unique_id: sticker.file_unique_id,
+      format,
+      emoji: sticker.emoji || "✨",
+      position: this.store.getStickerCount()
+    };
+
+    if (!this.store.addSticker(item)) {
+      await this.sendMessage(
+        chatId,
+        "⚠️ این استیکر قبلاً اضافه شده است.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    await this.ctx.storage.setAlarm(Date.now() + 10_000);
+
+    const updatedCounts = this.store.getFormatCounts();
+    await this.sendMessage(
+      chatId,
+      `✅ استیکر اضافه شد.\n\n` +
+      `📦 مجموع: ${updatedCounts.total}\n` +
+      `🎨 فرمت: ${formatLabel(item.format)}\n\n` +
+      "برای ساخت فوری /done را بزن.",
+      BACK_MENU
+    );
+  }
+
+  private async finishCollection(
+    chatId?: number,
+    recover = false
+  ): Promise<void> {
+    const session = this.store.getSession();
+
+    if (!session) {
+      await this.sendMessage(
+        chatId ?? 0,
+        "پک فعالی وجود ندارد. برای شروع /newpack را بزن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (
+      !recover &&
+      (session.phase === "finalizing" ||
+        session.phase === "creating")
+    ) {
+      await this.sendMessage(
+        session.chat_id,
+        "پک در حال ساخته شدن است. لطفاً صبر کن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (session.phase === "completed") {
+      await this.sendCompletedResult(session);
+      return;
+    }
+
+    if (!session.title) {
+      await this.sendMessage(
+        session.chat_id,
+        "ابتدا عنوان پک را بفرست.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (this.store.getStickerCount() === 0) {
+      await this.sendMessage(
+        session.chat_id,
+        "هنوز استیکری اضافه نشده است.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    this.store.setPhase("finalizing");
+    await this.ctx.storage.deleteAlarm();
+
+    await this.sendMessage(
+      session.chat_id,
+      "⏳ در حال ساخت پک‌ها...\n" +
+      `📦 تعداد استیکرها: ${this.store.getStickerCount()}`
     );
 
     try {
-      const packName = createPackName(
-        userId,
-        this.env.BOT_USERNAME
-      );
+      const creatingSession = this.store.setPhase("creating");
+      const completed = await this.packBuilder.build(creatingSession);
+      const completedSession = this.store.getSession();
 
-      const inputStickers = stickers.map(item => ({
-        sticker: item.file_id,
-        format: item.format,
-        emoji_list: [item.emoji]
-      }));
-
-      // Telegram accepts up to 50 initial stickers
-      await api(this.env, "createNewStickerSet", {
-        user_id: userId,
-        name: packName,
-        title: title,
-        stickers: inputStickers.slice(0, 50),
-        sticker_type: "regular"
-      });
-
-      // Add the remaining stickers
-      for (const sticker of inputStickers.slice(50)) {
-        await api(this.env, "addStickerToSet", {
-          user_id: userId,
-          name: packName,
-          sticker
-        });
+      if (!completedSession) {
+        throw new Error("Session disappeared during pack creation");
       }
 
-      const link =
-        `https://t.me/addstickers/${packName}`;
-
-      await sendMessage(
-        this.env,
-        chatId,
-        "🎉 YOUR STICKER PACK IS READY!\n\n" +
-        `📦 ${title}\n` +
-        `🎨 Stickers: ${stickers.length}\n\n` +
-        `🔗 ${link}\n\n` +
-        "❤️ Enjoy your stickers!"
+      await this.sendMessage(
+        completedSession.chat_id,
+        successText(
+          completedSession.title ?? "Sticker Pack",
+          completed
+        ),
+        BACK_MENU
       );
 
-      await this.clearSession();
-
+      this.store.markSuccessSent();
+      this.store.clearSession();
+      await this.ctx.storage.deleteAlarm();
     } catch (error) {
-      console.error("Pack creation error:", error);
+      const code =
+        error instanceof TelegramApiError
+          ? error.code
+          : "INTERNAL_ERROR";
 
-      await sendMessage(
-        this.env,
-        chatId,
-        "❌ Failed to create the pack.\n\n" +
-        `${String(error).slice(0, 2500)}\n\n` +
-        "اطلاعات استیکرها نگه داشته شده. می‌تونی دوباره /done رو امتحان کنی."
+      this.store.setPhase("failed", code, "Pack creation failed");
+      logError("pack_creation_failed", error);
+
+      await this.sendMessage(
+        session.chat_id,
+        "❌ ساخت پک ناموفق بود.\n\n" +
+        "اطلاعات جمع‌آوری‌شده حفظ شده است. دوباره /done را بزن.",
+        BACK_MENU
       );
     }
   }
+
+  private async sendCompletedResult(
+    session: SessionRecord
+  ): Promise<void> {
+    const packs = this.store.getCompletedPacks(20);
+
+    if (session.success_sent) {
+      this.store.clearSession();
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+
+    await this.sendMessage(
+      session.chat_id,
+      successText(session.title ?? "Sticker Pack", packs),
+      BACK_MENU
+    );
+    this.store.markSuccessSent();
+    this.store.clearSession();
+    await this.ctx.storage.deleteAlarm();
+  }
+
+  private async cancelCollection(chatId: number): Promise<void> {
+    const session = this.store.getSession();
+
+    if (
+      session &&
+      (session.phase === "finalizing" ||
+        session.phase === "creating")
+    ) {
+      await this.sendMessage(
+        chatId,
+        "پک در حال ساخته شدن است و نمی‌توان آن را لغو کرد.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (!session) {
+      await this.sendMessage(
+        chatId,
+        "پک فعالی برای لغو وجود ندارد.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    this.store.clearSession();
+    await this.ctx.storage.deleteAlarm();
+    await this.sendMessage(
+      chatId,
+      "🗑 جمع‌آوری لغو شد.",
+      BACK_MENU
+    );
+  }
+
+  private async showCount(chatId: number): Promise<void> {
+    const session = this.store.getSession();
+    if (!session) {
+      await this.sendMessage(
+        chatId,
+        "پک فعالی وجود ندارد.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    const counts = this.store.getFormatCounts();
+    await this.sendMessage(
+      chatId,
+      formatCountsText(
+        counts.total,
+        counts.static,
+        counts.animated,
+        counts.video
+      ),
+      BACK_MENU
+    );
+  }
+
+  private async showMyPacks(chatId: number): Promise<void> {
+    const packs = this.store.getCompletedPacks(20);
+
+    if (packs.length === 0) {
+      await this.sendMessage(
+        chatId,
+        "هنوز پک ساخته‌شده‌ای ثبت نشده است.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    const lines = packs.map(pack =>
+      `${formatLabel(pack.format)} — ${pack.title}\n${pack.link}`
+    );
+
+    await this.sendMessage(
+      chatId,
+      `📚 پک‌های ساخته‌شده:\n\n${lines.join("\n\n")}`,
+      BACK_MENU
+    );
+  }
+
+  private async showSettings(chatId: number): Promise<void> {
+    this.store.getSettings();
+    await this.sendMessage(
+      chatId,
+      settingsText(),
+      SETTINGS_MENU
+    );
+  }
+
+  private async showStatus(chatId: number): Promise<void> {
+    const session = this.store.getSession();
+
+    if (!session) {
+      await this.sendMessage(
+        chatId,
+        "پک فعالی وجود ندارد.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (session.phase === "collecting") {
+      const counts = this.store.getFormatCounts();
+      await this.sendMessage(
+        chatId,
+        `📊 وضعیت جمع‌آوری\n\n` +
+        `عنوان: ${session.title ?? "هنوز مشخص نشده"}\n` +
+        formatCountsText(
+          counts.total,
+          counts.static,
+          counts.animated,
+          counts.video
+        ),
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (session.phase === "failed") {
+      await this.sendMessage(
+        chatId,
+        "❌ ساخت پک ناموفق بود.\n" +
+        "اطلاعات حفظ شده است. برای تلاش دوباره /done را بزن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    await this.sendMessage(
+      chatId,
+      "⏳ پک در حال ساخته شدن است.",
+      BACK_MENU
+    );
+  }
+
+  private async sendMessage(
+    chatId: number,
+    text: string,
+    replyMarkup?: Parameters<TelegramApi["sendMessage"]>[2]
+  ): Promise<void> {
+    await this.api.sendMessage(chatId, text, replyMarkup);
+  }
+
 }
 
 export default {
-  async fetch(
-    request: Request,
-    env: Env
-  ): Promise<Response> {
-
+  async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method !== "POST") {
-      return new Response(
-        "Sticker Maker Bot is running!",
-        { status: 200 }
-      );
+      return new Response("Sticker Maker Bot is running!", {
+        status: 200
+      });
     }
 
-    // Verify Telegram webhook secret
+    const contentLength = Number(
+      request.headers.get("content-length") ?? "0"
+    );
+    if (contentLength > 1_000_000) {
+      return new Response("Payload Too Large", { status: 413 });
+    }
+
     const secret = request.headers.get(
       "X-Telegram-Bot-Api-Secret-Token"
     );
 
-    if (secret !== env.WEBHOOK_SECRET) {
-      return new Response("Unauthorized", {
-        status: 401
-      });
+    if (!safeSecretCompare(secret, env.WEBHOOK_SECRET)) {
+      return new Response("Unauthorized", { status: 401 });
     }
 
     try {
-      const update =
-        await request.json() as TelegramUpdate;
-
-      const userId = update.message?.from?.id;
+      const update = await request.json() as TelegramUpdate;
+      const userId =
+        update.message?.from?.id ??
+        update.callback_query?.from.id;
 
       if (!userId) {
         return new Response("OK");
       }
 
-      // Each Telegram user gets an isolated Durable Object
-      const id = env.SESSIONS.idFromName(
-        `user-${userId}`
-      );
-
+      const id = env.SESSIONS.idFromName(`user-${userId}`);
       const stub = env.SESSIONS.get(id);
 
       return await stub.fetch(
         "https://session.internal/update",
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(update)
         }
       );
-
     } catch (error) {
-      console.error(error);
-
-      return new Response("Internal Error", {
-        status: 500
-      });
+      logError("worker_request_failed", error);
+      return new Response("Internal Error", { status: 500 });
     }
   }
 };
+
+function normalizeCommand(text: string): string {
+  if (!text) return "";
+  const command = text.split(/\s+/)[0].toLowerCase();
+  return command.replace(/@\w+$/, "");
+}
+
+function safeSecretCompare(
+  provided: string | null,
+  expected: string
+): boolean {
+  if (!provided || provided.length !== expected.length) {
+    return false;
+  }
+
+  const providedBytes = new TextEncoder().encode(provided);
+  const expectedBytes = new TextEncoder().encode(expected);
+  let mismatch = 0;
+
+  for (let i = 0; i < providedBytes.length; i++) {
+    mismatch |= providedBytes[i] ^ expectedBytes[i];
+  }
+
+  return mismatch === 0;
+}
+
+function logError(event: string, error: unknown): void {
+  if (error instanceof TelegramApiError) {
+    console.error(JSON.stringify({
+      event,
+      error_code: error.code,
+      http_status: error.status
+    }));
+    return;
+  }
+
+  console.error(JSON.stringify({
+    event,
+    error_type:
+      error instanceof Error ? error.name : "UnknownError"
+  }));
+}
+
+export { BOT_COMMANDS };
