@@ -80,12 +80,12 @@ export class SessionStore {
         chat_id INTEGER NOT NULL,
         collection_id TEXT NOT NULL,
         title TEXT,
-        waiting_for_title INTEGER NOT NOT NULL DEFAULT 0,
+        waiting_for_title INTEGER NOT NULL DEFAULT 0,
         phase TEXT NOT NULL,
         last_activity INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NOT NULL,
-        success_sent INTEGER NOT NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        success_sent INTEGER NOT NULL DEFAULT 0,
         error_code TEXT,
         error_message TEXT
       )
@@ -95,7 +95,7 @@ export class SessionStore {
       CREATE TABLE IF NOT EXISTS stickers (
         unique_id TEXT PRIMARY KEY,
         file_id TEXT NOT NULL,
-        format TEXT NOT NOT NULL,
+        format TEXT NOT NULL,
         emoji TEXT NOT NULL,
         position INTEGER NOT NULL
       )
@@ -107,7 +107,7 @@ export class SessionStore {
         format TEXT PRIMARY KEY,
         pack_name TEXT NOT NULL,
         status TEXT NOT NULL,
-        next_index INTEGER NOT NOT NULL DEFAULT 0,
+        next_index INTEGER NOT NULL DEFAULT 0,
         sticker_count INTEGER NOT NULL,
         error_code TEXT,
         error_message TEXT,
@@ -131,15 +131,15 @@ export class SessionStore {
       CREATE TABLE IF NOT EXISTS processed_updates (
         update_id INTEGER PRIMARY KEY,
         processed_at INTEGER NOT NULL,
-        status TEXT NOT NOT NULL DEFAULT 'processing'
+        status TEXT NOT NULL DEFAULT 'processing'
       )
     `);
 
     this.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS settings (
         user_id INTEGER PRIMARY KEY,
-        interface_language TEXT NOT NOT NULL DEFAULT 'fa',
-        auto_finalize INTEGER NOT NOT NULL DEFAULT 1
+        interface_language TEXT NOT NULL DEFAULT 'fa',
+        auto_finalize INTEGER NOT NULL DEFAULT 1
       )
     `);
 
