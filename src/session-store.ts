@@ -1,6 +1,8 @@
 import type {
   CompletedPackRecord,
+  CollectionMode,
   CollectionPhase,
+  PackFormat,
   PackPartRecord,
   SessionRecord,
   StickerFormat,
@@ -14,6 +16,10 @@ interface SessionRow {
   collection_id: string;
   title: string | null;
   waiting_for_title: number;
+  mode: CollectionMode;
+  target_pack_name: string | null;
+  target_pack_title: string | null;
+  target_pack_format: PackFormat | null;
   phase: CollectionPhase;
   last_activity: number;
   created_at: number;
@@ -35,7 +41,7 @@ interface StickerRow {
 interface PackPartRow {
   [key: string]: SqlStorageValue;
   collection_id: string;
-  format: StickerFormat;
+  format: PackFormat;
   pack_name: string;
   status: "pending" | "creating" | "completed" | "failed";
   next_index: number;
@@ -50,7 +56,7 @@ interface CompletedPackRow {
   pack_name: string;
   collection_id: string;
   title: string;
-  format: StickerFormat;
+  format: PackFormat;
   sticker_count: number;
   link: string;
   created_at: number;
@@ -70,6 +76,11 @@ interface LegacySession {
   lastActivity: number;
 }
 
+interface ColumnRow {
+  [key: string]: SqlStorageValue;
+  name: string;
+}
+
 export class SessionStore {
   constructor(private readonly storage: DurableObjectStorage) {}
 
@@ -81,6 +92,10 @@ export class SessionStore {
         collection_id TEXT NOT NULL,
         title TEXT,
         waiting_for_title INTEGER NOT NULL DEFAULT 0,
+        mode TEXT NOT NULL DEFAULT 'create',
+        target_pack_name TEXT,
+        target_pack_title TEXT,
+        target_pack_format TEXT,
         phase TEXT NOT NULL,
         last_activity INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
@@ -90,6 +105,15 @@ export class SessionStore {
         error_message TEXT
       )
     `);
+
+    this.ensureColumn(
+      "session",
+      "mode",
+      "TEXT NOT NULL DEFAULT 'create'"
+    );
+    this.ensureColumn("session", "target_pack_name", "TEXT");
+    this.ensureColumn("session", "target_pack_title", "TEXT");
+    this.ensureColumn("session", "target_pack_format", "TEXT");
 
     this.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS stickers (
@@ -163,9 +187,11 @@ export class SessionStore {
       this.storage.sql.exec(`
         INSERT OR IGNORE INTO session (
           user_id, chat_id, collection_id, title,
-          waiting_for_title, phase, last_activity,
-          created_at, updated_at, success_sent
-        ) VALUES (?, ?, ?, ?, ?, 'collecting', ?, ?, ?, 0)
+          waiting_for_title, mode, target_pack_name,
+          target_pack_title, target_pack_format, phase,
+          last_activity, created_at, updated_at, success_sent
+        ) VALUES (?, ?, ?, ?, ?, 'create', NULL, NULL, NULL,
+          'collecting', ?, ?, ?, 0)
       `,
         legacy.userId,
         legacy.chatId,
@@ -199,7 +225,9 @@ export class SessionStore {
     const row = this.storage.sql.exec<SessionRow>(`
       SELECT
         user_id, chat_id, collection_id, title,
-        waiting_for_title, phase, last_activity,
+        waiting_for_title, mode, target_pack_name,
+        target_pack_title, target_pack_format, phase,
+        last_activity,
         created_at, updated_at, success_sent,
         error_code, error_message
       FROM session
@@ -212,11 +240,21 @@ export class SessionStore {
   resetSession(
     userId: number,
     chatId: number,
-    waitingForTitle = true
+    options: {
+      waitingForTitle?: boolean;
+      mode?: CollectionMode;
+      targetPack?: CompletedPackRecord;
+    } = {}
   ): SessionRecord {
     const now = Date.now();
     const collectionId =
       `${userId}-${now}-${randomSuffix()}`;
+    const mode = options.mode ?? "create";
+    const targetPack = options.targetPack;
+    const waitingForTitle =
+      mode === "append"
+        ? false
+        : options.waitingForTitle ?? true;
 
     this.storage.transactionSync(() => {
       this.storage.sql.exec("DELETE FROM stickers");
@@ -225,14 +263,23 @@ export class SessionStore {
       this.storage.sql.exec(`
         INSERT INTO session (
           user_id, chat_id, collection_id, title,
-          waiting_for_title, phase, last_activity,
-          created_at, updated_at, success_sent
-        ) VALUES (?, ?, ?, NULL, ?, 'collecting', ?, ?, ?, 0)
+          waiting_for_title, mode, target_pack_name,
+          target_pack_title, target_pack_format, phase,
+          last_activity, created_at, updated_at, success_sent
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting',
+          ?, ?, ?, 0)
       `,
         userId,
         chatId,
         collectionId,
+        mode === "append"
+          ? targetPack?.title ?? null
+          : null,
         waitingForTitle ? 1 : 0,
+        mode,
+        targetPack?.pack_name ?? null,
+        targetPack?.title ?? null,
+        targetPack?.format ?? null,
         now,
         now,
         now
@@ -373,7 +420,7 @@ export class SessionStore {
   preparePackParts(
     collectionId: string,
     parts: Array<{
-      format: StickerFormat;
+      format: PackFormat;
       packName: string;
       stickerCount: number;
     }>
@@ -425,7 +472,7 @@ export class SessionStore {
   }
 
   updatePackPart(
-    format: StickerFormat,
+    format: PackFormat,
     update: {
       status?: PackPartRecord["status"];
       nextIndex?: number;
@@ -493,6 +540,29 @@ export class SessionStore {
       link: row.link,
       created_at: row.created_at
     }));
+  }
+
+  getCompletedPack(packName: string): CompletedPackRecord | null {
+    const row = this.storage.sql.exec<CompletedPackRow>(`
+      SELECT
+        pack_name, collection_id, title, format,
+        sticker_count, link, created_at
+      FROM completed_packs
+      WHERE pack_name = ?
+      LIMIT 1
+    `, packName).toArray()[0];
+
+    if (!row) return null;
+
+    return {
+      pack_name: row.pack_name,
+      collection_id: row.collection_id,
+      title: row.title,
+      format: row.format,
+      sticker_count: row.sticker_count,
+      link: row.link,
+      created_at: row.created_at
+    };
   }
 
   claimUpdate(updateId: number): boolean {
@@ -574,6 +644,24 @@ export class SessionStore {
       auto_finalize: row?.auto_finalize === 1
     };
   }
+
+  private ensureColumn(
+    table: "session",
+    column: string,
+    definition: string
+  ): void {
+    const columns = this.storage.sql.exec<ColumnRow>(
+      `PRAGMA table_info(${table})`
+    ).toArray();
+
+    if (columns.some(row => row.name === column)) {
+      return;
+    }
+
+    this.storage.sql.exec(
+      `ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`
+    );
+  }
 }
 
 function deserializeSession(row: SessionRow): SessionRecord {
@@ -583,6 +671,10 @@ function deserializeSession(row: SessionRow): SessionRecord {
     collection_id: row.collection_id,
     title: row.title,
     waiting_for_title: row.waiting_for_title === 1,
+    mode: row.mode,
+    target_pack_name: row.target_pack_name,
+    target_pack_title: row.target_pack_title,
+    target_pack_format: row.target_pack_format,
     phase: row.phase,
     last_activity: row.last_activity,
     created_at: row.created_at,

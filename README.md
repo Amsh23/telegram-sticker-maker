@@ -6,7 +6,9 @@ A production-oriented Telegram bot built with **Cloudflare Workers** and **Durab
 
 This README describes the implementation in the current repository. The bot does not use a simplified demo flow: collection state, completed packs, update deduplication, alarm recovery, and partial pack creation recovery are implemented in Durable Object storage.
 
-The repository has not performed a live Telegram staging test. Mixed-format compatibility is therefore handled conservatively: the bot creates one pack per sticker format rather than claiming that Telegram permits mixed formats in one set.
+The repository has not performed a live Telegram staging test with a real sticker-set owner. The implementation uses one unified pack and sends each sticker with its own Telegram format.
+
+The production Worker runs on Cloudflare Workers and does not require a local PC to remain available. Telegram sends updates to the HTTPS webhook, and Durable Object alarms handle automatic collection finalization.
 
 ## Features
 
@@ -26,7 +28,8 @@ The repository has not performed a live Telegram staging test. Mixed-format comp
 ### Pack management
 
 - Uses one collection with a user-defined title.
-- Creates one pack per format when a collection contains mixed formats.
+- Creates one unified pack for a collection, including static, animated, and video stickers.
+- Allows users to add new stickers to a previously completed pack.
 - Keeps a completed pack history in Durable Object storage.
 - Stores the Telegram pack name, title, format, count, and link.
 - Resumes partial pack creation using `getStickerSet`.
@@ -113,16 +116,17 @@ The bot identifies the format using the sticker object:
 - `is_animated` → `animated`
 - otherwise → `static`
 
-### Mixed-format limitation
+### Mixed-format behavior
 
-The current official Bot API documentation does not conclusively state whether one sticker set may contain multiple formats. To avoid falsely claiming unsupported behavior, this project uses a conservative policy:
+The Telegram Bot API accepts a per-sticker `format` field in `InputSticker`. The bot uses one pack and sends the correct format for every sticker:
 
-- A collection containing only one format creates one pack.
-- A mixed-format collection creates one pack per format.
-- The smallest practical number of packs is used.
-- The user receives all pack links in one completion message.
+- Static stickers use `static`.
+- Animated stickers use `animated`.
+- Video stickers use `video`.
 
-Before relying on mixed-format sets, perform a live staging test with a dedicated Telegram bot and test stickers.
+Telegram's hard regular sticker-set limit still applies. A regular set can contain at most 120 stickers. The bot cannot bypass this platform limit.
+
+Before relying on mixed-format sets in production, perform a live staging test with a real sticker-set owner and test stickers.
 
 ## Reliability and recovery
 
@@ -141,6 +145,18 @@ Before creating a pack:
 5. Creation progress is persisted after each successful add.
 
 This allows the bot to resume after Worker interruption or a lost Telegram response.
+
+### Adding stickers to an existing pack
+
+`/mypacks` displays completed packs as inline buttons. Selecting a pack starts an append collection:
+
+1. The existing pack name and title are stored in the active session.
+2. New stickers are collected normally.
+3. `/done` or the inactivity alarm starts reconciliation.
+4. `getStickerSet` retrieves the existing set.
+5. Existing stickers are skipped by `file_unique_id`.
+6. New stickers are added with `addStickerToSet`.
+7. The completed pack record is updated with the new total count.
 
 ### Failed creation
 
@@ -245,6 +261,22 @@ The Worker uses only:
 
 ## Cloudflare deployment
 
+### Continuous production operation
+
+The production endpoint is:
+
+```text
+https://telegram-sticker-maker.am-shiii2003.workers.dev
+```
+
+Once deployed, Cloudflare keeps the Worker available continuously:
+
+- Telegram webhooks are handled by the Cloudflare Worker.
+- Collection timers are Durable Object alarms, not local process timers.
+- Durable Object SQLite storage survives Worker restarts and deployments.
+- A local PC is not required for bot availability.
+- Production secrets remain in Cloudflare secret bindings.
+
 ### Validate locally
 
 ```powershell
@@ -320,9 +352,9 @@ The script never prints the token or webhook secret.
 
 - Only regular stickers are supported.
 - Mask stickers and custom emoji stickers are rejected.
-- Telegram's official API documentation does not conclusively verify mixed-format set compatibility; the implementation uses one pack per format.
-- A live Telegram staging test is required before claiming mixed-format support.
-- A Telegram sticker set can contain at most 120 regular stickers per format in this bot's collection policy.
+- The implementation attempts one unified mixed-format pack; Telegram may reject a format combination.
+- A live Telegram staging test with a real sticker-set owner is required before claiming mixed-format support.
+- A Telegram regular sticker set can contain at most 120 stickers; the bot cannot bypass this limit.
 - Telegram API calls depend on Telegram availability and rate limits.
 - Completed packs are stored in each user's Durable Object and remain available until the Durable Object storage is deleted.
 
@@ -377,3 +409,4 @@ The repository's test suite covers:
 - 429 retry behavior
 - Non-retryable Telegram errors
 - Network retry behavior
+- Timeout retry behavior

@@ -6,7 +6,9 @@ export interface Env {
 }
 
 export type StickerFormat = "static" | "animated" | "video";
+export type PackFormat = StickerFormat | "mixed";
 export type StickerType = "regular" | "mask" | "custom_emoji";
+export type CollectionMode = "create" | "append";
 export type CollectionPhase =
   | "collecting"
   | "finalizing"
@@ -58,6 +60,10 @@ export interface SessionRecord {
   collection_id: string;
   title: string | null;
   waiting_for_title: boolean;
+  mode: CollectionMode;
+  target_pack_name: string | null;
+  target_pack_title: string | null;
+  target_pack_format: PackFormat | null;
   phase: CollectionPhase;
   last_activity: number;
   created_at: number;
@@ -69,7 +75,7 @@ export interface SessionRecord {
 
 export interface PackPartRecord {
   collection_id: string;
-  format: StickerFormat;
+  format: PackFormat;
   pack_name: string;
   status: "pending" | "creating" | "completed" | "failed";
   next_index: number;
@@ -83,7 +89,7 @@ export interface CompletedPackRecord {
   pack_name: string;
   collection_id: string;
   title: string;
-  format: StickerFormat;
+  format: PackFormat;
   sticker_count: number;
   link: string;
   created_at: number;
@@ -101,7 +107,7 @@ export interface TelegramStickerSet {
 
 export interface InputSticker {
   sticker: string;
-  format: StickerFormat;
+  format: PackFormat;
   emoji_list: string[];
 }
 

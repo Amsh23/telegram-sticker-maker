@@ -10,6 +10,21 @@ const env: Env = {
 };
 
 describe("TelegramApi", () => {
+  it("calls the fetch implementation with the global context", async () => {
+    const fetchImpl = vi.fn(function (
+      this: unknown
+    ): Promise<Response> {
+      expect(this).toBe(globalThis);
+      return Promise.resolve(new Response(JSON.stringify({
+        ok: true,
+        result: "ok"
+      }), { status: 200 }));
+    });
+
+    const api = new TelegramApi(env, fetchImpl, 100);
+    await expect(api.call("test", {})).resolves.toBe("ok");
+  });
+
   it("retries 429 responses using retry_after", async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({

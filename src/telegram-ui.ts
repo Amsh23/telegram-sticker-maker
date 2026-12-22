@@ -1,6 +1,6 @@
 import type {
   InlineKeyboardMarkup,
-  StickerFormat
+  PackFormat
 } from "./telegram-types";
 
 export const MAIN_MENU_TEXT =
@@ -48,9 +48,24 @@ export const BACK_MENU: InlineKeyboardMarkup = {
   ]
 };
 
-export function formatLabel(format: StickerFormat): string {
+export function completedPacksMenu(
+  packs: Array<{ pack_name: string; title: string }>
+): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      ...packs.map(pack => [{
+        text: `➕ ${pack.title}`,
+        callback_data: pack.pack_name
+      }]),
+      [{ text: "🏠 منوی اصلی", callback_data: "main" }]
+    ]
+  };
+}
+
+export function formatLabel(format: PackFormat): string {
   if (format === "static") return "🖼 Static / WEBP";
   if (format === "animated") return "🎞 Animated / TGS";
+  if (format === "mixed") return "🔀 Mixed / All formats";
   return "🎬 Video / WEBM";
 }
 
@@ -73,7 +88,7 @@ export function helpText(): string {
     "📖 راهنمای Sticker Maker\n\n" +
     "1️⃣ /newpack را بزن و عنوان پک را بفرست.\n" +
     "2️⃣ استیکرهای Static، Animated و Video را یکی‌یکی Forward کن.\n" +
-    "   اگر فرمت‌ها مختلف باشند، برای هر فرمت یک پک جدا ساخته می‌شود.\n" +
+    "   همه فرمت‌ها در یک پک واحد جمع می‌شوند.\n" +
     "3️⃣ بعد از ۱۰ ثانیه بی‌حرکتی پک خودکار ساخته می‌شود.\n" +
     "4️⃣ برای ساخت فوری /done را بزن.\n\n" +
     "دستورات:\n" +
@@ -100,7 +115,7 @@ export function settingsText(): string {
 
 export function successText(
   title: string,
-  packs: Array<{ format: StickerFormat; link: string; sticker_count: number }>
+  packs: Array<{ format: PackFormat; link: string; sticker_count: number }>
 ): string {
   const lines = packs.map(
     pack =>

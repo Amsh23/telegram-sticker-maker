@@ -84,21 +84,26 @@ export class PackBuilder {
     }
 
     let parts = this.store.getPackParts();
-    if (parts.length === 0) {
-      const grouped = groupStickersByFormat(stickers);
-      const formats = (["static", "animated", "video"] as const)
-        .filter(format => grouped[format].length > 0);
+    if (
+      parts.length === 0 ||
+      parts.some(part => part.format !== "mixed")
+    ) {
+      const packName =
+        session.mode === "append"
+          ? session.target_pack_name
+          : createPackName(session.user_id, this.botUsername);
+
+      if (!packName) {
+        throw new Error("Target sticker pack is missing");
+      }
 
       this.store.preparePackParts(
         session.collection_id,
-        formats.map(format => ({
-          format,
-          packName: createPackName(
-            session.user_id,
-            this.botUsername
-          ),
-          stickerCount: grouped[format].length
-        }))
+        [{
+          format: "mixed",
+          packName,
+          stickerCount: stickers.length
+        }]
       );
 
       parts = this.store.getPackParts();
@@ -118,7 +123,6 @@ export class PackBuilder {
 
       const pack = await this.buildPart(
         session,
-        part.format,
         part.pack_name
       );
       completed.push(pack);
@@ -130,15 +134,14 @@ export class PackBuilder {
 
   private async buildPart(
     session: SessionRecord,
-    format: StickerFormat,
     packName: string
   ): Promise<CompletedPackRecord> {
-    const stickers = this.store.getStickers(format);
+    const stickers = this.store.getStickers();
     if (stickers.length === 0) {
       throw new Error("Pack part has no stickers");
     }
 
-    this.store.updatePackPart(format, {
+    this.store.updatePackPart("mixed", {
       status: "creating",
       errorCode: null,
       errorMessage: null
@@ -155,7 +158,7 @@ export class PackBuilder {
 
     for (const [index, sticker] of stickers.entries()) {
       if (existing.has(sticker.unique_id)) {
-        this.store.updatePackPart(format, {
+        this.store.updatePackPart("mixed", {
           nextIndex: index + 1
         });
         continue;
@@ -172,7 +175,7 @@ export class PackBuilder {
       );
 
       existing.add(sticker.unique_id);
-      this.store.updatePackPart(format, {
+      this.store.updatePackPart("mixed", {
         nextIndex: index + 1
       });
     }
@@ -181,14 +184,14 @@ export class PackBuilder {
       pack_name: packName,
       collection_id: session.collection_id,
       title: session.title ?? "Sticker Pack",
-      format,
-      sticker_count: stickers.length,
+      format: "mixed",
+      sticker_count: existing.size,
       link: `https://t.me/addstickers/${packName}`,
       created_at: Date.now()
     };
 
     this.store.saveCompletedPack(completed);
-    this.store.updatePackPart(format, {
+    this.store.updatePackPart("mixed", {
       status: "completed",
       nextIndex: stickers.length,
       errorCode: null,
@@ -210,7 +213,10 @@ export class PackBuilder {
       }
       return set;
     } catch (error) {
-      if (!isStickerSetNotFound(error)) {
+      if (
+        session.mode === "append" ||
+        !isStickerSetNotFound(error)
+      ) {
         throw error;
       }
     }

@@ -8,6 +8,7 @@ import {
   MAIN_MENU,
   MAIN_MENU_TEXT,
   SETTINGS_MENU,
+  completedPacksMenu,
   formatCountsText,
   formatLabel,
   helpText,
@@ -15,6 +16,7 @@ import {
   successText
 } from "./telegram-ui";
 import type {
+  CompletedPackRecord,
   Env,
   SessionRecord,
   StickerItem,
@@ -248,6 +250,20 @@ export class StickerSession extends DurableObject<Env> {
       logError("answer_callback_query_failed", error);
     }
 
+    if (query.data) {
+      const completedPack =
+        this.store.getCompletedPack(query.data);
+
+      if (completedPack) {
+        await this.startAppendToPack(
+          userId,
+          chatId,
+          completedPack
+        );
+        return;
+      }
+    }
+
     switch (query.data) {
       case "main":
         await this.showMainMenu(chatId);
@@ -303,8 +319,7 @@ export class StickerSession extends DurableObject<Env> {
 
     if (
       session &&
-      session.phase === "collecting" &&
-      (session.title || this.store.getStickerCount() > 0)
+      session.phase === "collecting"
     ) {
       await this.sendMessage(
         chatId,
@@ -328,6 +343,50 @@ export class StickerSession extends DurableObject<Env> {
     }
 
     await this.resetCollection(userId, chatId);
+  }
+
+  private async startAppendToPack(
+    userId: number,
+    chatId: number,
+    pack: CompletedPackRecord
+  ): Promise<void> {
+    const current = this.store.getSession();
+
+    if (
+      current &&
+      (current.phase === "finalizing" ||
+        current.phase === "creating")
+    ) {
+      await this.sendMessage(
+        chatId,
+        "پک فعلی در حال ساخته شدن است. لطفاً صبر کن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (current?.phase === "collecting") {
+      await this.sendMessage(
+        chatId,
+        "یک collection فعال داری. برای شروع افزودن، ابتدا /cancel را بزن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    await this.ctx.storage.deleteAlarm();
+    this.store.resetSession(userId, chatId, {
+      mode: "append",
+      targetPack: pack
+    });
+
+    await this.sendMessage(
+      chatId,
+      `➕ افزودن به پک «${pack.title}» شروع شد.\n\n` +
+      "استیکرهای جدید را Forward کن.\n" +
+      "بعد از ۱۰ ثانیه بی‌حرکتی، استیکرها به همین پک اضافه می‌شوند.",
+      BACK_MENU
+    );
   }
 
   private async resetCollection(
@@ -401,6 +460,15 @@ export class StickerSession extends DurableObject<Env> {
       await this.sendMessage(
         chatId,
         "برای تغییر عنوان ابتدا /newpack را بزن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (session.mode === "append") {
+      await this.sendMessage(
+        chatId,
+        "در حالت افزودن به پک، عنوان پک قبلی قابل تغییر نیست.",
         BACK_MENU
       );
       return;
@@ -553,7 +621,9 @@ export class StickerSession extends DurableObject<Env> {
 
     await this.sendMessage(
       session.chat_id,
-      "⏳ در حال ساخت پک‌ها...\n" +
+      (session.mode === "append"
+        ? "⏳ در حال افزودن استیکرها به پک...\n"
+        : "⏳ در حال ساخت پک...\n") +
       `📦 تعداد استیکرها: ${this.store.getStickerCount()}`
     );
 
@@ -589,7 +659,9 @@ export class StickerSession extends DurableObject<Env> {
 
       await this.sendMessage(
         session.chat_id,
-        "❌ ساخت پک ناموفق بود.\n\n" +
+        (session.mode === "append"
+          ? "❌ افزودن به پک ناموفق بود.\n\n"
+          : "❌ ساخت پک ناموفق بود.\n\n") +
         "اطلاعات جمع‌آوری‌شده حفظ شده است. دوباره /done را بزن.",
         BACK_MENU
       );
@@ -693,8 +765,10 @@ export class StickerSession extends DurableObject<Env> {
 
     await this.sendMessage(
       chatId,
-      `📚 پک‌های ساخته‌شده:\n\n${lines.join("\n\n")}`,
-      BACK_MENU
+      "📚 پک‌های ساخته‌شده:\n\n" +
+      `${lines.join("\n\n")}\n\n` +
+      "روی «➕» هر پک بزن تا استیکرهای جدید به آن اضافه شوند.",
+      completedPacksMenu(packs)
     );
   }
 
@@ -724,7 +798,9 @@ export class StickerSession extends DurableObject<Env> {
       await this.sendMessage(
         chatId,
         `📊 وضعیت جمع‌آوری\n\n` +
-        `عنوان: ${session.title ?? "هنوز مشخص نشده"}\n` +
+        (session.mode === "append"
+          ? `افزودن به پک: ${session.target_pack_title ?? session.title}\n`
+          : `عنوان: ${session.title ?? "هنوز مشخص نشده"}\n`) +
         formatCountsText(
           counts.total,
           counts.static,
