@@ -53,6 +53,13 @@ export class StatsStore extends DurableObject<Env> {
       `);
 
       this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS stats_collections (
+          collection_id TEXT PRIMARY KEY,
+          recorded_at INTEGER NOT NULL
+        )
+      `);
+
+      this.ctx.storage.sql.exec(`
         INSERT OR IGNORE INTO stats (
           id, updated_at
         ) VALUES (1, ?)
@@ -97,6 +104,16 @@ export class StatsStore extends DurableObject<Env> {
 
     const now = Date.now();
     this.ctx.storage.transactionSync(() => {
+      const collection = this.ctx.storage.sql.exec(`
+        INSERT OR IGNORE INTO stats_collections (
+          collection_id, recorded_at
+        ) VALUES (?, ?)
+      `, body.collection_id, now);
+
+      if (collection.rowsWritten === 0) {
+        return;
+      }
+
       this.ctx.storage.sql.exec(`
         INSERT INTO stats_users (
           user_id, first_seen_at, last_seen_at
