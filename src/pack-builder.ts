@@ -88,6 +88,40 @@ export function groupStickersByFormat(
   return result;
 }
 
+export async function runWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  let firstError: unknown = null;
+
+  async function consume(): Promise<void> {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      try {
+        results[index] = await worker(items[index], index);
+      } catch (error) {
+        firstError ??= error;
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from(
+      { length: Math.min(concurrency, items.length) },
+      () => consume()
+    )
+  );
+
+  if (firstError !== null) {
+    throw firstError;
+  }
+
+  return results;
+}
+
 export class PackBuilder {
   constructor(
     private readonly api: TelegramApi,
@@ -174,28 +208,37 @@ export class PackBuilder {
       set.stickers.map(sticker => sticker.file_unique_id)
     );
 
+    const pending = stickers.filter(
+      sticker => !existing.has(sticker.unique_id)
+    );
+
+    await runWithConcurrency(
+      pending,
+      5,
+      async (sticker) => {
+        await this.api.addStickerToSet(
+          session.user_id,
+          packName,
+          {
+            sticker: sticker.file_id,
+            format: sticker.format,
+            emoji_list: [sticker.emoji]
+          }
+        );
+
+        existing.add(sticker.unique_id);
+        this.store.updatePackPart("mixed", {
+          nextIndex: sticker.position + 1
+        });
+      }
+    );
+
     for (const [index, sticker] of stickers.entries()) {
       if (existing.has(sticker.unique_id)) {
         this.store.updatePackPart("mixed", {
           nextIndex: index + 1
         });
-        continue;
       }
-
-      await this.api.addStickerToSet(
-        session.user_id,
-        packName,
-        {
-          sticker: sticker.file_id,
-          format: sticker.format,
-          emoji_list: [sticker.emoji]
-        }
-      );
-
-      existing.add(sticker.unique_id);
-      this.store.updatePackPart("mixed", {
-        nextIndex: index + 1
-      });
     }
 
     const completed: CompletedPackRecord = {

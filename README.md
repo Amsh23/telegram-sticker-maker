@@ -35,6 +35,7 @@ The production Worker runs on Cloudflare Workers and does not require a local PC
 - Stores the Telegram pack name, title, format, count, and link.
 - Resumes partial pack creation using `getStickerSet`.
 - Reconciles already-added stickers before continuing.
+- Adds missing stickers with bounded parallelism of five concurrent requests.
 - Prevents a second pack from being created when the first create request succeeded but its response was lost.
 
 ### Bot interface
@@ -143,7 +144,7 @@ Before creating a pack:
 1. The generated pack name is stored.
 2. `getStickerSet` checks whether the pack already exists.
 3. Existing stickers are reconciled by `file_unique_id`.
-4. Missing stickers are added one at a time.
+4. Missing stickers are added with bounded parallelism of five requests.
 5. Creation progress is persisted after each successful add.
 
 This allows the bot to resume after Worker interruption or a lost Telegram response.

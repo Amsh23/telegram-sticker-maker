@@ -4,6 +4,7 @@ import {
   detectFormat,
   groupStickersByFormat,
   parseStickerPackLink,
+  runWithConcurrency,
   validateTitle
 } from "../src/pack-builder";
 import type { StickerItem, TelegramSticker } from "../src/telegram-types";
@@ -102,5 +103,27 @@ describe("format grouping", () => {
     expect(grouped.static.map(sticker => sticker.unique_id)).toEqual(["b"]);
     expect(grouped.animated.map(sticker => sticker.unique_id)).toEqual(["a"]);
     expect(grouped.video).toEqual([]);
+  });
+
+  describe("bounded concurrency", () => {
+    it("runs no more than the requested number of workers", async () => {
+      let active = 0;
+      let maximum = 0;
+
+      const results = await runWithConcurrency(
+        [1, 2, 3, 4, 5, 6],
+        3,
+        async value => {
+          active++;
+          maximum = Math.max(maximum, active);
+          await new Promise(resolve => setTimeout(resolve, 5));
+          active--;
+          return value * 2;
+        }
+      );
+
+      expect(results).toEqual([2, 4, 6, 8, 10, 12]);
+      expect(maximum).toBe(3);
+    });
   });
 });
