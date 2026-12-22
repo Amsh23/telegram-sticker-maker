@@ -352,6 +352,15 @@ export class StickerSession extends DurableObject<Env> {
   ): Promise<void> {
     const current = this.store.getSession();
 
+    if (pack.sticker_count >= 120) {
+      await this.sendMessage(
+        chatId,
+        "این پک به سقف ۱۲۰ استیکر Telegram رسیده و امکان افزودن بیشتر ندارد.",
+        BACK_MENU
+      );
+      return;
+    }
+
     if (
       current &&
       (current.phase === "finalizing" ||
@@ -526,10 +535,18 @@ export class StickerSession extends DurableObject<Env> {
 
     const format = detectFormat(sticker);
     const counts = this.store.getFormatCounts();
-    if (counts[format] >= 120) {
+    const collectionCount = this.store.getStickerCount();
+    const existingCount = session.mode === "append"
+      ? session.target_pack_sticker_count ?? 0
+      : 0;
+    const reachedLimit = session.mode === "append"
+      ? existingCount + collectionCount >= 120
+      : counts[format] >= 120;
+
+    if (reachedLimit) {
       await this.sendMessage(
         chatId,
-        "سقف ۱۲۰ استیکر برای هر فرمت پر شده است. /done را بزن.",
+        "سقف ۱۲۰ استیکر این پک پر شده است. /done را بزن.",
         BACK_MENU
       );
       return;
@@ -540,7 +557,7 @@ export class StickerSession extends DurableObject<Env> {
       unique_id: sticker.file_unique_id,
       format,
       emoji: sticker.emoji || "✨",
-      position: this.store.getStickerCount()
+      position: collectionCount
     };
 
     if (!this.store.addSticker(item)) {

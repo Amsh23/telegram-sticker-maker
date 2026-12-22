@@ -64,6 +64,7 @@ export interface SessionRecord {
   target_pack_name: string | null;
   target_pack_title: string | null;
   target_pack_format: PackFormat | null;
+  target_pack_sticker_count: number | null;
   phase: CollectionPhase;
   last_activity: number;
   created_at: number;

@@ -20,6 +20,7 @@ interface SessionRow {
   target_pack_name: string | null;
   target_pack_title: string | null;
   target_pack_format: PackFormat | null;
+  target_pack_sticker_count: number | null;
   phase: CollectionPhase;
   last_activity: number;
   created_at: number;
@@ -96,6 +97,7 @@ export class SessionStore {
         target_pack_name TEXT,
         target_pack_title TEXT,
         target_pack_format TEXT,
+        target_pack_sticker_count INTEGER,
         phase TEXT NOT NULL,
         last_activity INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
@@ -114,6 +116,11 @@ export class SessionStore {
     this.ensureColumn("session", "target_pack_name", "TEXT");
     this.ensureColumn("session", "target_pack_title", "TEXT");
     this.ensureColumn("session", "target_pack_format", "TEXT");
+    this.ensureColumn(
+      "session",
+      "target_pack_sticker_count",
+      "INTEGER"
+    );
 
     this.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS stickers (
@@ -188,9 +195,10 @@ export class SessionStore {
         INSERT OR IGNORE INTO session (
           user_id, chat_id, collection_id, title,
           waiting_for_title, mode, target_pack_name,
-          target_pack_title, target_pack_format, phase,
+          target_pack_title, target_pack_format,
+          target_pack_sticker_count, phase,
           last_activity, created_at, updated_at, success_sent
-        ) VALUES (?, ?, ?, ?, ?, 'create', NULL, NULL, NULL,
+        ) VALUES (?, ?, ?, ?, ?, 'create', NULL, NULL, NULL, NULL,
           'collecting', ?, ?, ?, 0)
       `,
         legacy.userId,
@@ -226,7 +234,8 @@ export class SessionStore {
       SELECT
         user_id, chat_id, collection_id, title,
         waiting_for_title, mode, target_pack_name,
-        target_pack_title, target_pack_format, phase,
+        target_pack_title, target_pack_format,
+        target_pack_sticker_count, phase,
         last_activity,
         created_at, updated_at, success_sent,
         error_code, error_message
@@ -264,9 +273,10 @@ export class SessionStore {
         INSERT INTO session (
           user_id, chat_id, collection_id, title,
           waiting_for_title, mode, target_pack_name,
-          target_pack_title, target_pack_format, phase,
+          target_pack_title, target_pack_format,
+          target_pack_sticker_count, phase,
           last_activity, created_at, updated_at, success_sent
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting',
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting',
           ?, ?, ?, 0)
       `,
         userId,
@@ -280,6 +290,7 @@ export class SessionStore {
         targetPack?.pack_name ?? null,
         targetPack?.title ?? null,
         targetPack?.format ?? null,
+        targetPack?.sticker_count ?? null,
         now,
         now,
         now
@@ -675,6 +686,8 @@ function deserializeSession(row: SessionRow): SessionRecord {
     target_pack_name: row.target_pack_name,
     target_pack_title: row.target_pack_title,
     target_pack_format: row.target_pack_format,
+    target_pack_sticker_count:
+      row.target_pack_sticker_count,
     phase: row.phase,
     last_activity: row.last_activity,
     created_at: row.created_at,
