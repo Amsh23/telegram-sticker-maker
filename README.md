@@ -30,6 +30,7 @@ The production Worker runs on Cloudflare Workers and does not require a local PC
 - Uses one collection with a user-defined title.
 - Creates one unified pack for a collection, including static, animated, and video stickers.
 - Allows users to add new stickers to a previously completed pack.
+- Allows users to paste a `t.me/addstickers/...` link to append to any accessible regular pack.
 - Keeps a completed pack history in Durable Object storage.
 - Stores the Telegram pack name, title, format, count, and link.
 - Resumes partial pack creation using `getStickerSet`.
@@ -50,6 +51,7 @@ The production Worker runs on Cloudflare Workers and does not require a local PC
 | --- | --- |
 | `/start` | Show the main menu |
 | `/newpack` | Start a new collection |
+| `/add` | Add stickers to an existing pack using a Telegram link |
 | `/done` | Finalize the current collection immediately |
 | `/cancel` | Cancel collection while it is not being created |
 | `/count` | Show collected sticker statistics |
@@ -157,6 +159,16 @@ This allows the bot to resume after Worker interruption or a lost Telegram respo
 5. Existing stickers are skipped by `file_unique_id`.
 6. New stickers are added with `addStickerToSet`.
 7. The completed pack record is updated with the new total count.
+
+The bot also accepts a direct pack link:
+
+1. Send `/add` or choose **افزودن به پک**.
+2. Send a link such as `https://t.me/addstickers/PackName_by_BotUsername`.
+3. The bot verifies the pack and its current sticker count.
+4. Forward new stickers.
+5. Send `/done` or wait ten seconds.
+
+The bot only accepts regular packs. Mask and custom emoji packs are rejected. The Telegram limit of 120 stickers per regular set remains enforced.
 
 ### Failed creation
 
@@ -291,6 +303,17 @@ npx wrangler deploy --dry-run
 npm run deploy
 ```
 
+### GitHub Actions deployment
+
+The repository includes `.github/workflows/deploy.yml`. On every push to `main`, GitHub Actions:
+
+1. Installs dependencies with `npm ci`.
+2. Runs TypeScript checks.
+3. Runs tests.
+4. Deploys to Cloudflare Workers.
+
+The GitHub repository secret `CLOUDFLARE_API_TOKEN` must contain a Cloudflare API token with Worker deployment permission. The account ID is configured in the workflow.
+
 The Durable Object binding is declared in `wrangler.toml`:
 
 ```toml
@@ -347,6 +370,7 @@ The script never prints the token or webhook secret.
 5. Wait ten seconds or send `/done`.
 6. Open the returned `t.me/addstickers/...` link.
 7. Use `/mypacks` to view completed packs.
+8. Use `/add` with a Telegram pack link to append stickers to an existing pack.
 
 ## Limitations
 
