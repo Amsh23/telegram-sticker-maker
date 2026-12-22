@@ -36,7 +36,8 @@ export class TelegramApiError extends Error {
 export class TelegramApi {
   constructor(
     private readonly env: Env,
-    private readonly fetchImpl: FetchImplementation = fetch,
+    private readonly fetchImpl: FetchImplementation = (input, init) =>
+      fetch(input, init),
     private readonly timeoutMs = 10_000
   ) {}
 
@@ -51,7 +52,7 @@ export class TelegramApi {
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         const response = await withTimeout(
-          this.fetchImpl.call(globalThis, url, {
+          this.fetchImpl(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(data)

@@ -992,6 +992,51 @@ export class StickerSession extends DurableObject<Env> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (
+      request.method === "GET" &&
+      url.pathname === "/__telegram_test"
+    ) {
+      const secret = request.headers.get(
+        "X-Telegram-Bot-Api-Secret-Token"
+      );
+
+      if (!safeSecretCompare(secret, env.WEBHOOK_SECRET)) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+
+      try {
+        const response = await fetch(
+          `https://api.telegram.org/bot${env.BOT_TOKEN}/getMe`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({})
+          }
+        );
+
+        return new Response(
+          JSON.stringify({
+            telegram_status: response.status,
+            telegram_ok: response.ok
+          }),
+          {
+            status: response.ok ? 200 : 502,
+            headers: { "Content-Type": "application/json" }
+          }
+        );
+      } catch {
+        return new Response(
+          JSON.stringify({ telegram_status: "network_error" }),
+          {
+            status: 502,
+            headers: { "Content-Type": "application/json" }
+          }
+        );
+      }
+    }
+
     if (request.method !== "POST") {
       return new Response("Sticker Maker Bot is running!", {
         status: 200

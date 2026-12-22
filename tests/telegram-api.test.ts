@@ -10,11 +10,8 @@ const env: Env = {
 };
 
 describe("TelegramApi", () => {
-  it("calls the fetch implementation with the global context", async () => {
-    const fetchImpl = vi.fn(function (
-      this: unknown
-    ): Promise<Response> {
-      expect(this).toBe(globalThis);
+  it("calls the fetch implementation", async () => {
+    const fetchImpl = vi.fn((): Promise<Response> => {
       return Promise.resolve(new Response(JSON.stringify({
         ok: true,
         result: "ok"
