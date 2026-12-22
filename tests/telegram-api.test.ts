@@ -56,4 +56,17 @@ describe("TelegramApi", () => {
     await expect(api.call("test", {})).resolves.toBe("ok");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
+
+  it("retries timed-out requests", async () => {
+    const fetchImpl = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>(() => {}))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        ok: true,
+        result: "ok"
+      }), { status: 200 }));
+
+    const api = new TelegramApi(env, fetchImpl, 10);
+    await expect(api.call("test", {})).resolves.toBe("ok");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
 });

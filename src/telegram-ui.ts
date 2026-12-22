@@ -61,7 +61,7 @@ export function formatCountsText(
   videoCount: number
 ): string {
   return (
-    `📦 مجموع: ${total}/120\n\n` +
+    `📦 مجموع: ${total}\n\n` +
     `🖼 Static: ${staticCount}\n` +
     `🎞 Animated: ${animatedCount}\n` +
     `🎬 Video: ${videoCount}`
@@ -73,6 +73,7 @@ export function helpText(): string {
     "📖 راهنمای Sticker Maker\n\n" +
     "1️⃣ /newpack را بزن و عنوان پک را بفرست.\n" +
     "2️⃣ استیکرهای Static، Animated و Video را یکی‌یکی Forward کن.\n" +
+    "   اگر فرمت‌ها مختلف باشند، برای هر فرمت یک پک جدا ساخته می‌شود.\n" +
     "3️⃣ بعد از ۱۰ ثانیه بی‌حرکتی پک خودکار ساخته می‌شود.\n" +
     "4️⃣ برای ساخت فوری /done را بزن.\n\n" +
     "دستورات:\n" +

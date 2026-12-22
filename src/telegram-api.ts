@@ -25,7 +25,8 @@ export class TelegramApiError extends Error {
     public readonly code: string,
     message: string,
     public readonly status: number | null = null,
-    public readonly retryAfter: number | null = null
+    public readonly retryAfter: number | null = null,
+    public readonly causeCode: string | null = null
   ) {
     super(message);
     this.name = "TelegramApiError";
@@ -48,19 +49,15 @@ export class TelegramApi {
     let lastError: TelegramApiError | null = null;
 
     for (let attempt = 0; attempt < attempts; attempt++) {
-      const controller = new AbortController();
-      const timer = setTimeout(
-        () => controller.abort(),
-        this.timeoutMs
-      );
-
       try {
-        const response = await this.fetchImpl(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-          signal: controller.signal
-        });
+        const response = await withTimeout(
+          this.fetchImpl.call(globalThis, url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(data)
+          }),
+          this.timeoutMs
+        );
 
         let body: TelegramResponse;
         try {
@@ -104,21 +101,33 @@ export class TelegramApi {
         throw error;
       } catch (error) {
         if (error instanceof TelegramApiError) {
+          if (
+            attempt < attempts - 1 &&
+            (
+              error.code === "TIMEOUT" ||
+              error.code === "INVALID_RESPONSE"
+            )
+          ) {
+            lastError = error;
+            await delay(backoff(attempt));
+            continue;
+          }
+
           throw error;
         }
 
         lastError = new TelegramApiError(
           "NETWORK_ERROR",
           "Unable to reach Telegram",
-          null
+          null,
+          null,
+          getCauseCode(error)
         );
 
         if (attempt < attempts - 1) {
           await delay(backoff(attempt));
           continue;
         }
-      } finally {
-        clearTimeout(timer);
       }
     }
 
@@ -196,4 +205,44 @@ function backoff(attempt: number): number {
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+
+function getCauseCode(error: unknown): string | null {
+  if (
+    error instanceof Error &&
+    error.cause &&
+    typeof error.cause === "object" &&
+    "code" in error.cause
+  ) {
+    return String(error.cause.code);
+  }
+
+  return null;
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new TelegramApiError(
+            "TIMEOUT",
+            "Telegram request timed out",
+            null
+          )),
+          timeoutMs
+        );
+      })
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }

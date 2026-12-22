@@ -844,7 +844,8 @@ function logError(event: string, error: unknown): void {
     console.error(JSON.stringify({
       event,
       error_code: error.code,
-      http_status: error.status
+      http_status: error.status,
+      cause_code: error.causeCode
     }));
     return;
   }
