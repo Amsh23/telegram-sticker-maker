@@ -36,6 +36,24 @@ export function validateTitle(text: string): {
   return { valid: true, title };
 }
 
+export function parseStickerPackLink(text: string): string | null {
+  const value = text.trim();
+
+  const linkMatch = value.match(
+    /^(?:https?:\/\/)?(?:t\.me|telegram\.me)\/addstickers\/([A-Za-z0-9_]+)(?:\?.*)?$/i
+  );
+
+  if (linkMatch) {
+    return linkMatch[1];
+  }
+
+  if (/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(value)) {
+    return value;
+  }
+
+  return null;
+}
+
 export function createPackName(
   userId: number,
   botUsername: string,

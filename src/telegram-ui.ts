@@ -18,7 +18,10 @@ export const MAIN_MENU: InlineKeyboardMarkup = {
       { text: "📚 پک‌های من", callback_data: "mypacks" }
     ],
     [
-      { text: "❓ راهنما", callback_data: "help" },
+      { text: "➕ افزودن به پک", callback_data: "add_link" },
+      { text: "❓ راهنما", callback_data: "help" }
+    ],
+    [
       { text: "⚙️ تنظیمات", callback_data: "settings" }
     ]
   ]
@@ -93,6 +96,7 @@ export function helpText(): string {
     "4️⃣ برای ساخت فوری /done را بزن.\n\n" +
     "دستورات:\n" +
     "/newpack — شروع پک جدید\n" +
+    "/add — افزودن به پک موجود با لینک\n" +
     "/done — ساخت فوری\n" +
     "/cancel — لغو جمع‌آوری\n" +
     "/count — آمار استیکرها\n" +

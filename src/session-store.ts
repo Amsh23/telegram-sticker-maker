@@ -16,6 +16,7 @@ interface SessionRow {
   collection_id: string;
   title: string | null;
   waiting_for_title: number;
+  waiting_for_pack_link: number;
   mode: CollectionMode;
   target_pack_name: string | null;
   target_pack_title: string | null;
@@ -93,6 +94,7 @@ export class SessionStore {
         collection_id TEXT NOT NULL,
         title TEXT,
         waiting_for_title INTEGER NOT NULL DEFAULT 0,
+        waiting_for_pack_link INTEGER NOT NULL DEFAULT 0,
         mode TEXT NOT NULL DEFAULT 'create',
         target_pack_name TEXT,
         target_pack_title TEXT,
@@ -112,6 +114,11 @@ export class SessionStore {
       "session",
       "mode",
       "TEXT NOT NULL DEFAULT 'create'"
+    );
+    this.ensureColumn(
+      "session",
+      "waiting_for_pack_link",
+      "INTEGER NOT NULL DEFAULT 0"
     );
     this.ensureColumn("session", "target_pack_name", "TEXT");
     this.ensureColumn("session", "target_pack_title", "TEXT");
@@ -194,11 +201,12 @@ export class SessionStore {
       this.storage.sql.exec(`
         INSERT OR IGNORE INTO session (
           user_id, chat_id, collection_id, title,
-          waiting_for_title, mode, target_pack_name,
+          waiting_for_title, waiting_for_pack_link,
+          mode, target_pack_name,
           target_pack_title, target_pack_format,
           target_pack_sticker_count, phase,
           last_activity, created_at, updated_at, success_sent
-        ) VALUES (?, ?, ?, ?, ?, 'create', NULL, NULL, NULL, NULL,
+        ) VALUES (?, ?, ?, ?, ?, 0, 'create', NULL, NULL, NULL, NULL,
           'collecting', ?, ?, ?, 0)
       `,
         legacy.userId,
@@ -233,7 +241,8 @@ export class SessionStore {
     const row = this.storage.sql.exec<SessionRow>(`
       SELECT
         user_id, chat_id, collection_id, title,
-        waiting_for_title, mode, target_pack_name,
+        waiting_for_title, waiting_for_pack_link,
+        mode, target_pack_name,
         target_pack_title, target_pack_format,
         target_pack_sticker_count, phase,
         last_activity,
@@ -251,6 +260,7 @@ export class SessionStore {
     chatId: number,
     options: {
       waitingForTitle?: boolean;
+      waitingForPackLink?: boolean;
       mode?: CollectionMode;
       targetPack?: CompletedPackRecord;
     } = {}
@@ -264,6 +274,8 @@ export class SessionStore {
       mode === "append"
         ? false
         : options.waitingForTitle ?? true;
+    const waitingForPackLink =
+      options.waitingForPackLink ?? false;
 
     this.storage.transactionSync(() => {
       this.storage.sql.exec("DELETE FROM stickers");
@@ -272,11 +284,12 @@ export class SessionStore {
       this.storage.sql.exec(`
         INSERT INTO session (
           user_id, chat_id, collection_id, title,
-          waiting_for_title, mode, target_pack_name,
+          waiting_for_title, waiting_for_pack_link,
+          mode, target_pack_name,
           target_pack_title, target_pack_format,
           target_pack_sticker_count, phase,
           last_activity, created_at, updated_at, success_sent
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting',
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting',
           ?, ?, ?, 0)
       `,
         userId,
@@ -286,6 +299,7 @@ export class SessionStore {
           ? targetPack?.title ?? null
           : null,
         waitingForTitle ? 1 : 0,
+        waitingForPackLink ? 1 : 0,
         mode,
         targetPack?.pack_name ?? null,
         targetPack?.title ?? null,
@@ -682,6 +696,7 @@ function deserializeSession(row: SessionRow): SessionRecord {
     collection_id: row.collection_id,
     title: row.title,
     waiting_for_title: row.waiting_for_title === 1,
+    waiting_for_pack_link: row.waiting_for_pack_link === 1,
     mode: row.mode,
     target_pack_name: row.target_pack_name,
     target_pack_title: row.target_pack_title,

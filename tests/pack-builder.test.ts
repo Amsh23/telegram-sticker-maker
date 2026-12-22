@@ -3,6 +3,7 @@ import {
   createPackName,
   detectFormat,
   groupStickersByFormat,
+  parseStickerPackLink,
   validateTitle
 } from "../src/pack-builder";
 import type { StickerItem, TelegramSticker } from "../src/telegram-types";
@@ -33,6 +34,29 @@ describe("title validation", () => {
   it("uses Unicode code points for the 64-character limit", () => {
     expect(validateTitle("🙂".repeat(64)).valid).toBe(true);
     expect(validateTitle("🙂".repeat(65)).reason).toBe("too_long");
+  });
+
+  describe("sticker pack link parsing", () => {
+    it("accepts Telegram links and bare pack names", () => {
+      expect(parseStickerPackLink(
+        "https://t.me/addstickers/MyPack_by_TestBot"
+      )).toBe("MyPack_by_TestBot");
+      expect(parseStickerPackLink(
+        "t.me/addstickers/MyPack_by_TestBot"
+      )).toBe("MyPack_by_TestBot");
+      expect(parseStickerPackLink(
+        "MyPack_by_TestBot"
+      )).toBe("MyPack_by_TestBot");
+    });
+
+    it("rejects invalid links", () => {
+      expect(parseStickerPackLink(
+        "https://example.com/addstickers/MyPack"
+      )).toBeNull();
+      expect(parseStickerPackLink(
+        "123_pack"
+      )).toBeNull();
+    });
   });
 
   it("rejects commands and empty titles", () => {

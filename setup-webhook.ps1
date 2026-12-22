@@ -51,6 +51,7 @@ if (!$result.ok) {
 $commands = @(
     @{ command = "start"; description = "نمایش منوی اصلی" }
     @{ command = "newpack"; description = "شروع پک جدید" }
+    @{ command = "add"; description = "افزودن به پک موجود" }
     @{ command = "done"; description = "ساخت فوری پک" }
     @{ command = "cancel"; description = "لغو جمع‌آوری" }
     @{ command = "count"; description = "آمار استیکرها" }

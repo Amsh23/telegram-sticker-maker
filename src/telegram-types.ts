@@ -60,6 +60,7 @@ export interface SessionRecord {
   collection_id: string;
   title: string | null;
   waiting_for_title: boolean;
+  waiting_for_pack_link: boolean;
   mode: CollectionMode;
   target_pack_name: string | null;
   target_pack_title: string | null;

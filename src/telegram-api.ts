@@ -43,7 +43,7 @@ export class TelegramApi {
   async call<T>(
     method: string,
     data: Record<string, unknown>,
-    attempts = 3
+    attempts = 5
   ): Promise<T> {
     const url = `https://api.telegram.org/bot${this.env.BOT_TOKEN}/${method}`;
     let lastError: TelegramApiError | null = null;

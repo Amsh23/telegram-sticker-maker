@@ -1,5 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
-import { PackBuilder, detectFormat, validateTitle } from "./pack-builder";
+import {
+  PackBuilder,
+  detectFormat,
+  parseStickerPackLink,
+  validateTitle
+} from "./pack-builder";
 import { SessionStore } from "./session-store";
 import { TelegramApi, TelegramApiError } from "./telegram-api";
 import {
@@ -28,6 +33,7 @@ import type {
 const BOT_COMMANDS = [
   { command: "start", description: "نمایش منوی اصلی" },
   { command: "newpack", description: "شروع پک جدید" },
+  { command: "add", description: "افزودن به پک موجود" },
   { command: "done", description: "ساخت فوری پک" },
   { command: "cancel", description: "لغو جمع‌آوری" },
   { command: "count", description: "آمار استیکرها" },
@@ -168,6 +174,10 @@ export class StickerSession extends DurableObject<Env> {
       await this.startNewPack(userId, chatId);
       return;
     }
+    if (command === "/add") {
+      await this.startLinkAdd(userId, chatId);
+      return;
+    }
     if (command === "/done") {
       await this.finishCollection(chatId);
       return;
@@ -198,6 +208,15 @@ export class StickerSession extends DurableObject<Env> {
     }
 
     const session = this.store.getSession();
+    if (
+      session?.waiting_for_pack_link &&
+      text &&
+      !text.startsWith("/")
+    ) {
+      await this.handlePackLink(userId, chatId, text);
+      return;
+    }
+
     if (
       session?.waiting_for_title &&
       text &&
@@ -274,6 +293,9 @@ export class StickerSession extends DurableObject<Env> {
       case "newpack_confirm":
         await this.resetCollection(userId, chatId);
         break;
+      case "add_link":
+        await this.startLinkAdd(userId, chatId);
+        break;
       case "done":
         await this.finishCollection(chatId);
         break;
@@ -343,6 +365,118 @@ export class StickerSession extends DurableObject<Env> {
     }
 
     await this.resetCollection(userId, chatId);
+  }
+
+  private async startLinkAdd(
+    userId: number,
+    chatId: number
+  ): Promise<void> {
+    const current = this.store.getSession();
+
+    if (
+      current &&
+      (current.phase === "finalizing" ||
+        current.phase === "creating")
+    ) {
+      await this.sendMessage(
+        chatId,
+        "پک فعلی در حال ساخته شدن است. لطفاً صبر کن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    if (current?.phase === "collecting") {
+      await this.sendMessage(
+        chatId,
+        "یک collection فعال داری. برای افزودن به پک، ابتدا /cancel را بزن.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    await this.ctx.storage.deleteAlarm();
+    this.store.resetSession(userId, chatId, {
+      mode: "append",
+      waitingForPackLink: true
+    });
+
+    await this.sendMessage(
+      chatId,
+      "لینک پک Telegram را بفرست.\n\n" +
+      "مثال:\nhttps://t.me/addstickers/PackName_by_BotUsername",
+      BACK_MENU
+    );
+  }
+
+  private async handlePackLink(
+    userId: number,
+    chatId: number,
+    text: string
+  ): Promise<void> {
+    const packName = parseStickerPackLink(text);
+
+    if (!packName) {
+      await this.sendMessage(
+        chatId,
+        "لینک پک معتبر نیست. لینک t.me/addstickers/... را بفرست.",
+        BACK_MENU
+      );
+      return;
+    }
+
+    try {
+      const set = await this.api.getStickerSet(packName);
+
+      if (set.sticker_type !== "regular") {
+        await this.sendMessage(
+          chatId,
+          "این پک از نوع mask یا custom emoji است و قابل افزودن نیست.",
+          BACK_MENU
+        );
+        return;
+      }
+
+      if (set.stickers.length >= 120) {
+        await this.sendMessage(
+          chatId,
+          "این پک به سقف ۱۲۰ استیکر Telegram رسیده است.",
+          BACK_MENU
+        );
+        return;
+      }
+
+      const targetPack: CompletedPackRecord = {
+        pack_name: set.name,
+        collection_id: "",
+        title: set.title,
+        format: "mixed",
+        sticker_count: set.stickers.length,
+        link: `https://t.me/addstickers/${set.name}`,
+        created_at: Date.now()
+      };
+
+      this.store.resetSession(userId, chatId, {
+        mode: "append",
+        targetPack
+      });
+
+      await this.sendMessage(
+        chatId,
+        `✅ پک پیدا شد: ${set.title}\n\n` +
+        `📦 تعداد فعلی: ${set.stickers.length}/120\n` +
+        "اکنون استیکرهای جدید را Forward کن.\n" +
+        "بعد از ۱۰ ثانیه بی‌حرکتی، استیکرها به همین پک اضافه می‌شوند.",
+        BACK_MENU
+      );
+    } catch (error) {
+      logError("get_sticker_set_failed", error);
+      await this.sendMessage(
+        chatId,
+        "پک پیدا نشد یا قابل دسترسی نیست. لینک را بررسی کن.",
+        BACK_MENU
+      );
+    }
   }
 
   private async startAppendToPack(
