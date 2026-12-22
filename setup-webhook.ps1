@@ -35,6 +35,7 @@ $body = @{
     url = $URL
     secret_token = $SECRET
     allowed_updates = @("message", "callback_query")
+    drop_pending_updates = $true
 } | ConvertTo-Json -Compress
 
 $result = Invoke-RestMethod `
