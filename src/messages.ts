@@ -17,6 +17,9 @@ export type MessageKey =
   | "limit_reached"
   | "duplicate_sticker"
   | "sticker_added"
+  | "pack_importing"
+  | "pack_imported"
+  | "pack_import_failed"
   | "no_title"
   | "no_stickers"
   | "building"
@@ -73,6 +76,12 @@ const MESSAGES: Record<
     duplicate_sticker: "⚠️ این استیکر قبلاً اضافه شده است.",
     sticker_added:
       "✅ استیکر اضافه شد.\n\n📦 مجموع: {count}\n🎨 فرمت: {format}\n\nبرای ساخت فوری /done را بزن.",
+    pack_importing:
+      "⏳ در حال وارد کردن کل پک «{title}»...",
+    pack_imported:
+      "✅ {added} استیکر از پک «{title}» اضافه شد.\n{duplicates} استیکر تکراری رد شد.\n{omitted} استیکر به دلیل سقف ۱۲۰ اضافه نشد.",
+    pack_import_failed:
+      "❌ وارد کردن پک ناموفق بود. لینک یا استیکر را بررسی کن.",
     no_title: "ابتدا عنوان پک را بفرست.",
     no_stickers: "هنوز استیکری اضافه نشده است.",
     building:
@@ -134,6 +143,12 @@ const MESSAGES: Record<
     duplicate_sticker: "⚠️ This sticker was already added.",
     sticker_added:
       "✅ Sticker added.\n\n📦 Total: {count}\n🎨 Format: {format}\n\nSend /done to create immediately.",
+    pack_importing:
+      "⏳ Importing the complete «{title}» pack...",
+    pack_imported:
+      "✅ Added {added} stickers from «{title}».\nSkipped {duplicates} duplicates.\nDid not add {omitted} stickers because of the 120-sticker limit.",
+    pack_import_failed:
+      "❌ Pack import failed. Check the sticker or pack link.",
     no_title: "Send the pack title first.",
     no_stickers: "No stickers have been added yet.",
     building:

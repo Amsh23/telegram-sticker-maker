@@ -5,6 +5,7 @@ import {
   groupStickersByFormat,
   parseStickerPackLink,
   runWithConcurrency,
+  stickerSetToItems,
   validateTitle
 } from "../src/pack-builder";
 import type { StickerItem, TelegramSticker } from "../src/telegram-types";
@@ -103,6 +104,40 @@ describe("format grouping", () => {
     expect(grouped.static.map(sticker => sticker.unique_id)).toEqual(["b"]);
     expect(grouped.animated.map(sticker => sticker.unique_id)).toEqual(["a"]);
     expect(grouped.video).toEqual([]);
+  });
+
+  describe("whole sticker set import", () => {
+    it("preserves source order and detects each format", () => {
+      const items = stickerSetToItems([
+        {
+          file_id: "s",
+          file_unique_id: "s",
+          is_animated: false,
+          is_video: false
+        },
+        {
+          file_id: "a",
+          file_unique_id: "a",
+          is_animated: true,
+          is_video: false,
+          emoji: "😄"
+        },
+        {
+          file_id: "v",
+          file_unique_id: "v",
+          is_animated: true,
+          is_video: true
+        }
+      ], 10);
+
+      expect(items.map(item => item.format)).toEqual([
+        "static",
+        "animated",
+        "video"
+      ]);
+      expect(items.map(item => item.position)).toEqual([10, 11, 12]);
+      expect(items[1].emoji).toBe("😄");
+    });
   });
 
   describe("bounded concurrency", () => {

@@ -362,9 +362,50 @@ export class SessionStore {
           SET last_activity = ?, updated_at = ?
         `, now, now);
       }
+
     });
 
     return inserted;
+  }
+
+  addStickers(stickers: StickerItem[]): {
+    added: number;
+    duplicates: number;
+  } {
+    let added = 0;
+
+    this.storage.transactionSync(() => {
+      for (const sticker of stickers) {
+        const cursor = this.storage.sql.exec(`
+          INSERT OR IGNORE INTO stickers (
+            unique_id, file_id, format, emoji, position
+          ) VALUES (?, ?, ?, ?, ?)
+        `,
+          sticker.unique_id,
+          sticker.file_id,
+          sticker.format,
+          sticker.emoji,
+          sticker.position
+        );
+
+        if (cursor.rowsWritten > 0) {
+          added++;
+        }
+      }
+
+      if (added > 0) {
+        const now = Date.now();
+        this.storage.sql.exec(`
+          UPDATE session
+          SET last_activity = ?, updated_at = ?
+        `, now, now);
+      }
+    });
+
+    return {
+      added,
+      duplicates: stickers.length - added
+    };
   }
 
   getStickers(format?: StickerFormat): StickerItem[] {

@@ -3,6 +3,7 @@ import {
   PackBuilder,
   detectFormat,
   parseStickerPackLink,
+  stickerSetToItems,
   validateTitle
 } from "./pack-builder";
 import { SessionStore } from "./session-store";
@@ -698,6 +699,15 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
 
+    if (sticker.set_name) {
+      await this.importStickerSet(
+        chatId,
+        session,
+        sticker.set_name
+      );
+      return;
+    }
+
     const format = detectFormat(sticker);
     const counts = this.store.getFormatCounts();
     const collectionCount = this.store.getStickerCount();
@@ -745,6 +755,79 @@ export class StickerSession extends DurableObject<Env> {
       }),
       this.back(chatId)
     );
+  }
+
+  private async importStickerSet(
+    chatId: number,
+    session: SessionRecord,
+    setName: string
+  ): Promise<void> {
+    await this.sendMessage(
+      chatId,
+      this.t(chatId, "pack_importing", {
+        title: setName
+      }),
+      this.back(chatId)
+    );
+
+    try {
+      const set = await this.api.getStickerSet(setName);
+
+      if (set.sticker_type !== "regular") {
+        await this.sendMessage(
+          chatId,
+          this.t(chatId, "pack_not_regular"),
+          this.back(chatId)
+        );
+        return;
+      }
+
+      const currentCount = this.store.getStickerCount();
+      const existingCount = session.mode === "append"
+        ? session.target_pack_sticker_count ?? 0
+        : 0;
+      const remaining = Math.max(
+        0,
+        120 - existingCount - currentCount
+      );
+
+      if (remaining === 0) {
+        await this.sendMessage(
+          chatId,
+          this.t(chatId, "limit_reached"),
+          this.back(chatId)
+        );
+        return;
+      }
+
+      const candidates = stickerSetToItems(
+        set.stickers,
+        currentCount
+      ).slice(0, remaining);
+      const result = this.store.addStickers(candidates);
+
+      if (result.added > 0) {
+        await this.ctx.storage.setAlarm(Date.now() + 10_000);
+      }
+
+      await this.sendMessage(
+        chatId,
+        this.t(chatId, "pack_imported", {
+          added: result.added,
+          title: set.title,
+          duplicates: result.duplicates,
+          omitted: set.stickers.length - candidates.length
+        }),
+        this.back(chatId)
+      );
+    } catch (error) {
+      logError("pack_import_failed", error);
+      await this.sendMessage(
+        chatId,
+        this.t(chatId, "pack_import_failed"),
+        this.back(chatId)
+      );
+    }
   }
 
   private async finishCollection(

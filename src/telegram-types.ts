@@ -26,6 +26,7 @@ export interface TelegramSticker {
   is_animated?: boolean;
   is_video?: boolean;
   emoji?: string;
+  set_name?: string;
 }
 
 export interface TelegramMessage {
@@ -104,10 +105,7 @@ export interface TelegramStickerSet {
   name: string;
   title: string;
   sticker_type: "regular" | "mask" | "custom_emoji";
-  stickers: Array<{
-    file_id: string;
-    file_unique_id: string;
-  }>;
+  stickers: TelegramSticker[];
 }
 
 export interface InputSticker {

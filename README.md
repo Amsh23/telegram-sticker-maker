@@ -19,6 +19,7 @@ The production Worker runs on Cloudflare Workers and does not require a local PC
 - Detects formats from Telegram's `is_animated` and `is_video` fields.
 - Rejects mask and custom emoji sticker types.
 - Prevents duplicate stickers using `file_unique_id`.
+- Importing a single sticker from a Sticker Set adds the complete set to the active collection.
 - Enforces a 120-sticker limit per format.
 - Resets a 10-second inactivity timer whenever a sticker is added.
 - Automatically finalizes after ten seconds of inactivity.
@@ -400,6 +401,7 @@ The script never prints the token or webhook secret.
 2. Choose **پک جدید** or send `/newpack`.
 3. Send the pack title.
 4. Forward static, animated, or video stickers.
+   - If one sticker belongs to a Sticker Set, the bot imports the complete set.
 5. Wait ten seconds or send `/done`.
 6. Open the returned `t.me/addstickers/...` link.
 7. Use `/mypacks` to view completed packs.

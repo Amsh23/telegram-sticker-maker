@@ -14,6 +14,19 @@ export function detectFormat(sticker: TelegramSticker): StickerFormat {
   return "static";
 }
 
+export function stickerSetToItems(
+  stickers: TelegramSticker[],
+  startPosition = 0
+): StickerItem[] {
+  return stickers.map((sticker, index) => ({
+    file_id: sticker.file_id,
+    unique_id: sticker.file_unique_id,
+    format: detectFormat(sticker),
+    emoji: sticker.emoji || "✨",
+    position: startPosition + index
+  }));
+}
+
 export function validateTitle(text: string): {
   valid: boolean;
   title: string;
