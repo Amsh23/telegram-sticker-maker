@@ -1,0 +1,12 @@
+
+name = "telegram-sticker-maker"
+main = "src/index.ts"
+compatibility_date = "2026-12-22"
+
+[[durable_objects.bindings]]
+name = "SESSIONS"
+class_name = "StickerSession"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["StickerSession"]
