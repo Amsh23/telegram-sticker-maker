@@ -68,11 +68,13 @@ $commandsBody = @{
     commands = $commands
 } | ConvertTo-Json -Compress
 
+$commandsUtf8 = [System.Text.Encoding]::UTF8.GetBytes($commandsBody)
+
 $commandsResult = Invoke-RestMethod `
     -Uri "https://api.telegram.org/bot$TOKEN/setMyCommands" `
     -Method Post `
-    -ContentType "application/json" `
-    -Body $commandsBody
+    -ContentType "application/json; charset=utf-8" `
+    -Body $commandsUtf8
 
 if (!$commandsResult.ok) {
     Write-Host "Webhook connected, but command menu setup failed!" -ForegroundColor Red
