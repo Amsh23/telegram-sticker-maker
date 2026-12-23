@@ -61,6 +61,7 @@ $commands = @(
     @{ command = "help"; description = "راهنما" }
     @{ command = "settings"; description = "تنظیمات" }
     @{ command = "status"; description = "وضعیت فعلی" }
+    @{ command = "admin"; description = "پنل مدیریت ادمین" }
     @{ command = "adminstats"; description = "آمار سراسری admin" }
 )
 
