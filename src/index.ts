@@ -11,6 +11,11 @@ import { TelegramApi, TelegramApiError } from "./telegram-api";
 import { message } from "./messages";
 import {
   adminStatsText,
+  adminCollectionsMenu,
+  adminConfirmMenu,
+  adminDashboardMenu,
+  adminDetailMenu,
+  adminUsersMenu,
   backMenu,
   confirmNewPack,
   completedPacksMenu,
@@ -46,8 +51,38 @@ const BOT_COMMANDS = [
   { command: "help", description: "راهنما" },
   { command: "settings", description: "تنظیمات" },
   { command: "status", description: "وضعیت فعلی" },
+  { command: "admin", description: "پنل مدیریت ادمین" },
   { command: "adminstats", description: "آمار سراسری admin" }
 ];
+
+interface StatsUserRow {
+  user_id: number;
+  first_seen_at: number;
+  last_seen_at: number;
+  collection_count: number;
+  pack_count: number;
+  sticker_count: number;
+}
+
+interface StatsCollectionRow {
+  collection_id: string;
+  user_id: number;
+  title: string;
+  recorded_at: number;
+  pack_count: number;
+  sticker_count: number;
+  static_count: number;
+  animated_count: number;
+  video_count: number;
+  packs_json: string;
+  stickers_json: string;
+}
+
+interface AdminSnapshot {
+  session: SessionRecord | null;
+  stickers: StickerItem[];
+  completed_packs: CompletedPackRecord[];
+}
 
 export class StickerSession extends DurableObject<Env> {
   private readonly store: SessionStore;
@@ -96,6 +131,36 @@ export class StickerSession extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     try {
+      const url = new URL(request.url);
+      if (url.pathname === "/admin") {
+        const secret = request.headers.get("X-Admin-Secret");
+        if (!safeSecretCompare(secret, this.env.WEBHOOK_SECRET)) {
+          return new Response("Unauthorized", { status: 401 });
+        }
+
+        const body = await request.json() as {
+          action: "get" | "delete" | "delete_collection";
+          collection_id?: string;
+        };
+
+        if (body.action === "get") {
+          return Response.json(this.store.getAdminSnapshot());
+        }
+        if (body.action === "delete") {
+          this.store.clearUserData();
+          return new Response("OK");
+        }
+        if (
+          body.action === "delete_collection" &&
+          body.collection_id
+        ) {
+          this.store.deleteCollection(body.collection_id);
+          return new Response("OK");
+        }
+
+        return new Response("Invalid action", { status: 400 });
+      }
+
       const update = await request.json() as TelegramUpdate;
 
       if (!this.store.claimUpdate(update.update_id)) {
@@ -151,6 +216,13 @@ export class StickerSession extends DurableObject<Env> {
   }
 
   private async handleUpdate(update: TelegramUpdate): Promise<void> {
+    const userId =
+      update.message?.from?.id ??
+      update.callback_query?.from.id;
+    if (userId) {
+      await this.touchStats(userId);
+    }
+
     if (update.message) {
       await this.handleMessage(update.message);
       return;
@@ -158,6 +230,25 @@ export class StickerSession extends DurableObject<Env> {
 
     if (update.callback_query) {
       await this.handleCallbackQuery(update.callback_query);
+    }
+  }
+
+  private async touchStats(userId: number): Promise<void> {
+    try {
+      const stub = this.env.STATS.get(
+        this.env.STATS.idFromName("global")
+      );
+      const response = await stub.fetch(
+        "https://stats.internal/touch",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "touch", user_id: userId })
+        }
+      );
+      if (!response.ok) throw new Error("Stats touch failed");
+    } catch (error) {
+      logError("stats_touch_failed", error);
     }
   }
 
@@ -205,7 +296,11 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
     if (command === "/adminstats") {
-      await this.showAdminStats(chatId);
+      await this.showAdminPanel(chatId);
+      return;
+    }
+    if (command === "/admin") {
+      await this.showAdminPanel(chatId);
       return;
     }
     if (command === "/help") {
@@ -288,6 +383,11 @@ export class StickerSession extends DurableObject<Env> {
     }
 
     if (query.data) {
+      if (query.data.startsWith("admin")) {
+        await this.handleAdminCallback(chatId, query.data);
+        return;
+      }
+
       const completedPack =
         this.store.getCompletedPack(query.data);
 
@@ -978,11 +1078,14 @@ export class StickerSession extends DurableObject<Env> {
             action: "record",
             user_id: session.user_id,
             collection_id: session.collection_id,
+            title: session.title,
             sticker_count: counts.total,
             pack_count: completed.length,
             static_count: counts.static,
             animated_count: counts.animated,
-            video_count: counts.video
+            video_count: counts.video,
+            packs: completed,
+            stickers: this.store.getStickers()
           })
         }
       );
@@ -1119,8 +1222,11 @@ export class StickerSession extends DurableObject<Env> {
     );
   }
 
-  private async showAdminStats(chatId: number): Promise<void> {
-    if (String(chatId) !== this.env.ADMIN_USER_ID) {
+  private async handleAdminCallback(
+    chatId: number,
+    data: string
+  ): Promise<void> {
+    if (!this.isAdmin(chatId)) {
       await this.sendMessage(
         chatId,
         this.t(chatId, "admin_unauthorized"),
@@ -1129,22 +1235,109 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
 
-    const stub = this.env.STATS.get(
-      this.env.STATS.idFromName("global")
-    );
-    const response = await stub.fetch(
-      "https://stats.internal/get",
-      {
-        method: "POST",
-        body: JSON.stringify({ action: "get" })
-      }
-    );
-
-    if (!response.ok) {
-      throw new Error("Stats request failed");
+    if (data === "admin" || data === "admin_refresh") {
+      await this.showAdminPanel(chatId);
+      return;
+    }
+    if (data === "admin_users") {
+      await this.showAdminUsers(chatId, 1);
+      return;
+    }
+    if (data.startsWith("admin_users_")) {
+      await this.showAdminUsers(
+        chatId,
+        Number(data.slice("admin_users_".length))
+      );
+      return;
+    }
+    if (data === "admin_collections") {
+      await this.showAdminCollections(chatId, 1);
+      return;
+    }
+    if (data.startsWith("admin_collections_")) {
+      await this.showAdminCollections(
+        chatId,
+        Number(data.slice("admin_collections_".length))
+      );
+      return;
+    }
+    if (data.startsWith("admin_user_")) {
+      await this.showAdminUser(
+        chatId,
+        Number(data.slice("admin_user_".length))
+      );
+      return;
+    }
+    if (data.startsWith("admin_col_")) {
+      await this.showAdminCollection(
+        chatId,
+        data.slice("admin_col_".length)
+      );
+      return;
+    }
+    if (data.startsWith("admin_delete_user_")) {
+      await this.showAdminDeleteConfirmation(
+        chatId,
+        "user",
+        Number(data.slice("admin_delete_user_".length))
+      );
+      return;
+    }
+    if (data.startsWith("admin_delete_col_")) {
+      await this.showAdminDeleteConfirmation(
+        chatId,
+        "collection",
+        data.slice("admin_delete_col_".length)
+      );
+      return;
+    }
+    if (data.startsWith("admin_confirm_user_")) {
+      await this.deleteAdminUser(
+        chatId,
+        Number(data.slice("admin_confirm_user_".length))
+      );
+      return;
+    }
+    if (data.startsWith("admin_confirm_col_")) {
+      await this.deleteAdminCollection(
+        chatId,
+        data.slice("admin_confirm_col_".length)
+      );
+      return;
+    }
+    if (data.startsWith("admin_export_user_")) {
+      await this.exportAdminUser(
+        chatId,
+        Number(data.slice("admin_export_user_".length))
+      );
+      return;
+    }
+    if (data.startsWith("admin_export_col_")) {
+      await this.exportAdminCollection(
+        chatId,
+        data.slice("admin_export_col_".length)
+      );
+      return;
     }
 
-    const stats = await response.json() as {
+    await this.sendMessage(
+      chatId,
+      this.t(chatId, "unknown_command"),
+      adminDashboardMenu()
+    );
+  }
+
+  private async showAdminPanel(chatId: number): Promise<void> {
+    if (!this.isAdmin(chatId)) {
+      await this.sendMessage(
+        chatId,
+        this.t(chatId, "admin_unauthorized"),
+        this.back(chatId)
+      );
+      return;
+    }
+
+    const stats = await this.fetchStats("get") as {
       users: number;
       collections: number;
       packs: number;
@@ -1156,9 +1349,271 @@ export class StickerSession extends DurableObject<Env> {
 
     await this.sendMessage(
       chatId,
-      adminStatsText(this.language(chatId), stats),
-      this.back(chatId)
+      "🛡 پنل مدیریت ربات\n\n" +
+        adminStatsText(this.language(chatId), stats),
+      adminDashboardMenu()
     );
+  }
+
+  private async showAdminUsers(
+    chatId: number,
+    page: number
+  ): Promise<void> {
+    const result = await this.fetchStats("list_users", {
+      page: Number.isFinite(page) ? page : 1
+    }) as {
+      users: StatsUserRow[];
+      page: number;
+      pages: number;
+    };
+
+    await this.sendMessage(
+      chatId,
+      `👥 کاربران ربات\n\nصفحه ${result.page}/${result.pages}`,
+      adminUsersMenu(result.users, result.page, result.pages)
+    );
+  }
+
+  private async showAdminUser(
+    chatId: number,
+    userId: number
+  ): Promise<void> {
+    const result = await this.fetchStats("get_user", {
+      user_id: userId
+    }) as {
+      user: StatsUserRow | null;
+      collections: StatsCollectionRow[];
+    };
+
+    if (!result.user) {
+      await this.sendMessage(
+        chatId,
+        "یوزر پیدا نشد.",
+        adminDashboardMenu()
+      );
+      return;
+    }
+
+    const snapshot =
+      await this.fetchUserAdmin(userId, { action: "get" }) as
+        AdminSnapshot;
+    const active = snapshot.session;
+    const activeText = active
+      ? `\nفعلی: ${active.phase} • ${snapshot.stickers.length} استیکر` +
+        (active.title ? ` • ${active.title}` : "")
+      : "\nفعلی: هیچ collection فعالی";
+
+    await this.sendMessage(
+      chatId,
+      `👤 یوزر ${userId}\n\n` +
+        `مجموعه‌ها: ${result.user.collection_count}\n` +
+        `پک‌ها: ${result.user.pack_count}\n` +
+        `استیکرها: ${result.user.sticker_count}\n` +
+        `اولین فعالیت: ${formatTimestamp(result.user.first_seen_at)}\n` +
+        `آخرین فعالیت: ${formatTimestamp(result.user.last_seen_at)}\n` +
+        `تاریخچه تکمیل‌شده: ${snapshot.completed_packs.length}` +
+        activeText,
+      adminDetailMenu("user", userId)
+    );
+  }
+
+  private async showAdminCollections(
+    chatId: number,
+    page: number
+  ): Promise<void> {
+    const result = await this.fetchStats("list_collections", {
+      page: Number.isFinite(page) ? page : 1
+    }) as {
+      collections: StatsCollectionRow[];
+      page: number;
+      pages: number;
+    };
+
+    await this.sendMessage(
+      chatId,
+      `🎨 مجموعه‌های ثبت‌شده\n\nصفحه ${result.page}/${result.pages}`,
+      adminCollectionsMenu(
+        result.collections,
+        result.page,
+        result.pages
+      )
+    );
+  }
+
+  private async showAdminCollection(
+    chatId: number,
+    collectionId: string
+  ): Promise<void> {
+    const collection = await this.fetchStats(
+      "get_collection",
+      { collection_id: collectionId }
+    ) as StatsCollectionRow | null;
+
+    if (!collection) {
+      await this.sendMessage(
+        chatId,
+        "مجموعه پیدا نشد.",
+        adminDashboardMenu()
+      );
+      return;
+    }
+
+    const stickers = parseJsonArray(collection.stickers_json) as
+      StickerItem[];
+    const preview = stickers.slice(0, 12).map(sticker =>
+      `#${sticker.position + 1} ${sticker.format} ${sticker.emoji}`
+    ).join("\n");
+
+    await this.sendMessage(
+      chatId,
+      `🎨 مجموعه ${collection.title || "بدون عنوان"}\n\n` +
+        `ID: ${collection.collection_id}\n` +
+        `یوزر: ${collection.user_id}\n` +
+        `تاریخ: ${formatTimestamp(collection.recorded_at)}\n` +
+        `پک‌ها: ${collection.pack_count}\n` +
+        `استیکرها: ${collection.sticker_count}\n` +
+        `Static: ${collection.static_count} • ` +
+        `Animated: ${collection.animated_count} • ` +
+        `Video: ${collection.video_count}\n\n` +
+        (preview || "استیکری ثبت نشده است."),
+      adminDetailMenu("collection", collection.collection_id)
+    );
+  }
+
+  private async showAdminDeleteConfirmation(
+    chatId: number,
+    kind: "user" | "collection",
+    id: number | string
+  ): Promise<void> {
+    await this.sendMessage(
+      chatId,
+      kind === "user"
+        ? `⚠️ همه داده‌های یوزر ${id} حذف شود؟`
+        : `⚠️ مجموعه ${id} حذف شود؟`,
+      adminConfirmMenu(kind, id)
+    );
+  }
+
+  private async deleteAdminUser(
+    chatId: number,
+    userId: number
+  ): Promise<void> {
+    await this.fetchUserAdmin(userId, { action: "delete" });
+    await this.fetchStats("delete_user", { user_id: userId });
+    await this.sendMessage(
+      chatId,
+      `✅ داده‌های یوزر ${userId} حذف شد.`,
+      adminDashboardMenu()
+    );
+  }
+
+  private async deleteAdminCollection(
+    chatId: number,
+    collectionId: string
+  ): Promise<void> {
+    const collection = await this.fetchStats(
+      "get_collection",
+      { collection_id: collectionId }
+    ) as StatsCollectionRow | null;
+    if (!collection) {
+      await this.sendMessage(
+        chatId,
+        "مجموعه پیدا نشد.",
+        adminDashboardMenu()
+      );
+      return;
+    }
+
+    await this.fetchUserAdmin(collection.user_id, {
+      action: "delete_collection",
+      collection_id: collectionId
+    });
+    await this.fetchStats("delete_collection", {
+      collection_id: collectionId
+    });
+    await this.sendMessage(
+      chatId,
+      `✅ مجموعه ${collectionId} حذف شد.`,
+      adminDashboardMenu()
+    );
+  }
+
+  private async exportAdminUser(
+    chatId: number,
+    userId: number
+  ): Promise<void> {
+    const stats = await this.fetchStats("get_user", {
+      user_id: userId
+    });
+    const snapshot = await this.fetchUserAdmin(userId, {
+      action: "get"
+    });
+    await this.api.sendDocument(
+      chatId,
+      `admin-user-${userId}-${Date.now()}.json`,
+      JSON.stringify({ stats, snapshot }, null, 2)
+    );
+  }
+
+  private async exportAdminCollection(
+    chatId: number,
+    collectionId: string
+  ): Promise<void> {
+    const collection = await this.fetchStats(
+      "get_collection",
+      { collection_id: collectionId }
+    );
+    await this.api.sendDocument(
+      chatId,
+      `admin-collection-${Date.now()}.json`,
+      JSON.stringify(collection, null, 2)
+    );
+  }
+
+  private async fetchStats(
+    action: string,
+    params: Record<string, unknown> = {}
+  ): Promise<unknown> {
+    const stub = this.env.STATS.get(
+      this.env.STATS.idFromName("global")
+    );
+    const response = await stub.fetch(
+      "https://stats.internal/admin",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...params })
+      }
+    );
+    if (!response.ok) throw new Error("Stats request failed");
+    return response.json();
+  }
+
+  private async fetchUserAdmin(
+    userId: number,
+    body: Record<string, unknown>
+  ): Promise<unknown> {
+    const stub = this.env.SESSIONS.get(
+      this.env.SESSIONS.idFromName(`user-${userId}`)
+    );
+    const response = await stub.fetch(
+      "https://session.internal/admin",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Admin-Secret": this.env.WEBHOOK_SECRET
+        },
+        body: JSON.stringify(body)
+      }
+    );
+    if (!response.ok) throw new Error("User admin request failed");
+    if (body.action === "get") return response.json();
+    return undefined;
+  }
+
+  private isAdmin(chatId: number): boolean {
+    return String(chatId) === this.env.ADMIN_USER_ID;
   }
 
   private async setLanguage(
@@ -1353,6 +1808,19 @@ function normalizeCommand(text: string): string {
   if (!text) return "";
   const command = text.split(/\s+/)[0].toLowerCase();
   return command.replace(/@\w+$/, "");
+}
+
+function formatTimestamp(timestamp: number): string {
+  return new Date(timestamp).toISOString().replace("T", " ").slice(0, 19);
+}
+
+function parseJsonArray(value: string): unknown[] {
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    throw new Error("Invalid stored admin JSON");
+  }
 }
 
 function safeSecretCompare(

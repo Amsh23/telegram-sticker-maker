@@ -686,6 +686,44 @@ export class SessionStore {
     });
   }
 
+  getAdminSnapshot(): {
+    session: SessionRecord | null;
+    stickers: StickerItem[];
+    completed_packs: CompletedPackRecord[];
+  } {
+    return {
+      session: this.getSession(),
+      stickers: this.getStickers(),
+      completed_packs: this.getCompletedPacks(100)
+    };
+  }
+
+  deleteCollection(collectionId: string): void {
+    this.storage.transactionSync(() => {
+      this.storage.sql.exec(`
+        DELETE FROM completed_packs
+        WHERE collection_id = ?
+      `, collectionId);
+
+      const session = this.getSession();
+      if (session?.collection_id !== collectionId) return;
+
+      this.storage.sql.exec("DELETE FROM stickers");
+      this.storage.sql.exec("DELETE FROM pack_parts");
+      this.storage.sql.exec("DELETE FROM session");
+    });
+  }
+
+  clearUserData(): void {
+    this.storage.transactionSync(() => {
+      this.storage.sql.exec("DELETE FROM stickers");
+      this.storage.sql.exec("DELETE FROM pack_parts");
+      this.storage.sql.exec("DELETE FROM session");
+      this.storage.sql.exec("DELETE FROM completed_packs");
+      this.storage.sql.exec("DELETE FROM settings");
+    });
+  }
+
   getSettings(userId: number): {
     interface_language: Language;
     auto_finalize: boolean;

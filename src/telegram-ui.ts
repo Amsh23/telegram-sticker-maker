@@ -218,3 +218,133 @@ export function adminStatsText(
 ): string {
   return message(language, "admin_stats", values);
 }
+
+export function adminDashboardMenu(): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        { text: "👥 کاربران", callback_data: "admin_users" },
+        { text: "🎨 مجموعه‌ها", callback_data: "admin_collections" }
+      ],
+      [{ text: "🔄 بروزرسانی", callback_data: "admin_refresh" }]
+    ]
+  };
+}
+
+export function adminUsersMenu(
+  users: Array<{
+    user_id: number;
+    collection_count: number;
+    pack_count: number;
+    sticker_count: number;
+  }>,
+  page: number,
+  pages: number
+): InlineKeyboardMarkup {
+  const rows = users.map(user => [{
+    text:
+      `👤 ${user.user_id} • ${user.sticker_count} استیکر • ${user.pack_count} پک`,
+    callback_data: `admin_user_${user.user_id}`
+  }]);
+  rows.push([
+    {
+      text: "⬅️ قبلی",
+      callback_data: `admin_users_${Math.max(1, page - 1)}`
+    },
+    {
+      text: `${page}/${pages}`,
+      callback_data: "admin_users"
+    },
+    {
+      text: "بعدی ➡️",
+      callback_data: `admin_users_${Math.min(pages, page + 1)}`
+    }
+  ]);
+  rows.push([{ text: "🏠 داشبورد", callback_data: "admin" }]);
+  return { inline_keyboard: rows };
+}
+
+export function adminCollectionsMenu(
+  collections: Array<{
+    collection_id: string;
+    user_id: number;
+    title: string;
+    sticker_count: number;
+  }>,
+  page: number,
+  pages: number
+): InlineKeyboardMarkup {
+  const rows = collections.map(collection => [{
+    text:
+      `🎨 ${collection.title || "بدون عنوان"} • ${collection.user_id} • ` +
+      `${collection.sticker_count}`,
+    callback_data: `admin_col_${collection.collection_id}`
+  }]);
+  rows.push([
+    {
+      text: "⬅️ قبلی",
+      callback_data: `admin_collections_${Math.max(1, page - 1)}`
+    },
+    {
+      text: `${page}/${pages}`,
+      callback_data: "admin_collections"
+    },
+    {
+      text: "بعدی ➡️",
+      callback_data: `admin_collections_${Math.min(pages, page + 1)}`
+    }
+  ]);
+  rows.push([{ text: "🏠 داشبورد", callback_data: "admin" }]);
+  return { inline_keyboard: rows };
+}
+
+export function adminDetailMenu(
+  kind: "user" | "collection",
+  id: number | string
+): InlineKeyboardMarkup {
+  const prefix = kind === "user" ? "user" : "col";
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: "📄 خروجی JSON",
+          callback_data: `admin_export_${prefix}_${id}`
+        },
+        {
+          text: "🗑 حذف",
+          callback_data: `admin_delete_${prefix}_${id}`
+        }
+      ],
+      [{
+        text: kind === "user" ? "👥 کاربران" : "🎨 مجموعه‌ها",
+        callback_data:
+          kind === "user" ? "admin_users" : "admin_collections"
+      }],
+      [{ text: "🏠 داشبورد", callback_data: "admin" }]
+    ]
+  };
+}
+
+export function adminConfirmMenu(
+  kind: "user" | "collection",
+  id: number | string
+): InlineKeyboardMarkup {
+  const prefix = kind === "user" ? "user" : "col";
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: "✅ بله، حذف شود",
+          callback_data: `admin_confirm_${prefix}_${id}`
+        },
+        {
+          text: "❌ لغو",
+          callback_data:
+            kind === "user"
+              ? `admin_user_${id}`
+              : `admin_col_${id}`
+        }
+      ]
+    ]
+  };
+}

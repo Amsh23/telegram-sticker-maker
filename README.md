@@ -34,7 +34,7 @@ The production Worker runs on Cloudflare Workers and does not require a local PC
 - Allows users to paste a `t.me/addstickers/...` link to append to any accessible regular pack.
 - Supports Persian and English interface languages.
 - Exports completed pack history as a JSON document.
-- Provides restricted global admin statistics.
+- Provides a restricted admin panel for users, collections, stickers, exports, and deletion.
 - Keeps a completed pack history in Durable Object storage.
 - Stores the Telegram pack name, title, format, count, and link.
 - Resumes partial pack creation using `getStickerSet`.
@@ -65,7 +65,8 @@ The production Worker runs on Cloudflare Workers and does not require a local PC
 | `/help` | Show instructions |
 | `/settings` | Show current interface and collection settings |
 | `/status` | Show current collection status |
-| `/adminstats` | Show global admin statistics (admin user only) |
+| `/admin` | Open the admin panel (admin user only) |
+| `/adminstats` | Legacy alias for the admin panel |
 
 The main menu contains buttons for new collection, status, count, completed packs, help, and settings.
 
@@ -197,9 +198,9 @@ Send `/export` or use the export button in `/mypacks`. The bot sends a JSON docu
 - Total completed packs
 - Pack name, title, format, sticker count, link, and creation timestamp
 
-### Admin statistics
+### Admin panel
 
-`/adminstats` is restricted to the Telegram User ID stored in the `ADMIN_USER_ID` Cloudflare secret. It reports global collection, pack, sticker, format, and unique-user totals.
+`/admin` is restricted to the Telegram User ID stored in the `ADMIN_USER_ID` Cloudflare secret. The panel lists users and completed collections, shows active collection status, exports full JSON records, and can delete a user or collection after confirmation. `/adminstats` remains available as a legacy alias.
 
 ### Failed creation
 
