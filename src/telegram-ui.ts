@@ -234,6 +234,7 @@ export function adminDashboardMenu(): InlineKeyboardMarkup {
 export function adminUsersMenu(
   users: Array<{
     user_id: number;
+    username: string | null;
     collection_count: number;
     pack_count: number;
     sticker_count: number;
@@ -243,7 +244,8 @@ export function adminUsersMenu(
 ): InlineKeyboardMarkup {
   const rows = users.map(user => [{
     text:
-      `👤 ${user.user_id} • ${user.sticker_count} استیکر • ${user.pack_count} پک`,
+      `👤 ${user.username ? `@${user.username}` : user.user_id} • ` +
+      `${user.sticker_count} استیکر • ${user.pack_count} پک`,
     callback_data: `admin_user_${user.user_id}`
   }]);
   rows.push([
@@ -268,6 +270,7 @@ export function adminCollectionsMenu(
   collections: Array<{
     collection_id: string;
     user_id: number;
+    username: string | null;
     title: string;
     sticker_count: number;
   }>,
@@ -276,7 +279,8 @@ export function adminCollectionsMenu(
 ): InlineKeyboardMarkup {
   const rows = collections.map(collection => [{
     text:
-      `🎨 ${collection.title || "بدون عنوان"} • ${collection.user_id} • ` +
+      `🎨 ${collection.title || "بدون عنوان"} • ` +
+      `${collection.username ? `@${collection.username}` : collection.user_id} • ` +
       `${collection.sticker_count}`,
     callback_data: `admin_col_${collection.collection_id}`
   }]);
@@ -315,6 +319,12 @@ export function adminDetailMenu(
           callback_data: `admin_delete_${prefix}_${id}`
         }
       ],
+      ...(kind === "collection"
+        ? [[{
+            text: "▶️ نمایش همه استیکرها",
+            callback_data: `admin_view_col_${id}`
+          }]]
+        : []),
       [{
         text: kind === "user" ? "👥 کاربران" : "🎨 مجموعه‌ها",
         callback_data:

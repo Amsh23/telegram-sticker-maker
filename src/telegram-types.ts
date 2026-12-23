@@ -32,14 +32,22 @@ export interface TelegramSticker {
 export interface TelegramMessage {
   message_id: number;
   chat: { id: number; type?: string };
-  from?: { id: number };
+  from?: {
+    id: number;
+    username?: string;
+    first_name?: string;
+  };
   text?: string;
   sticker?: TelegramSticker;
 }
 
 export interface TelegramCallbackQuery {
   id: string;
-  from: { id: number };
+  from: {
+    id: number;
+    username?: string;
+    first_name?: string;
+  };
   message?: TelegramMessage;
   data?: string;
 }

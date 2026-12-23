@@ -15,6 +15,7 @@ interface StatsRow {
 interface UserRow {
   [key: string]: SqlStorageValue;
   user_id: number;
+  username: string | null;
   first_seen_at: number;
   last_seen_at: number;
   collection_count: number;
@@ -26,6 +27,7 @@ interface CollectionRow {
   [key: string]: SqlStorageValue;
   collection_id: string;
   user_id: number;
+  username: string | null;
   title: string;
   recorded_at: number;
   pack_count: number;
@@ -41,6 +43,7 @@ interface StatsRequest {
   action:
     | "record"
     | "touch"
+    | "set_username"
     | "get"
     | "list_users"
     | "get_user"
@@ -49,6 +52,7 @@ interface StatsRequest {
     | "delete_collection"
     | "delete_user";
   user_id?: number;
+  username?: string;
   collection_id?: string;
   title?: string;
   sticker_count?: number;
@@ -94,6 +98,11 @@ export class StatsStore extends DurableObject<Env> {
         )
       `);
 
+      this.ensureColumn(
+        "stats_users",
+        "username",
+        "TEXT"
+      );
       this.ensureColumn(
         "stats_users",
         "collection_count",
@@ -180,7 +189,11 @@ export class StatsStore extends DurableObject<Env> {
         return new Response("OK");
       }
       if (body.action === "touch") {
-        this.touch(body.user_id);
+        this.touch(body.user_id, body.username);
+        return new Response("OK");
+      }
+      if (body.action === "set_username") {
+        this.setUsername(body.user_id, body.username);
         return new Response("OK");
       }
       if (body.action === "get") {
@@ -286,18 +299,37 @@ export class StatsStore extends DurableObject<Env> {
     });
   }
 
-  private touch(userId?: number): void {
+  private touch(userId?: number, username?: string): void {
     if (typeof userId !== "number") {
       throw new Error("Invalid user activity");
     }
     const now = Date.now();
     this.ctx.storage.sql.exec(`
       INSERT INTO stats_users (
-        user_id, first_seen_at, last_seen_at
-      ) VALUES (?, ?, ?)
+        user_id, username, first_seen_at, last_seen_at
+      ) VALUES (?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET
+        username = COALESCE(excluded.username, username),
         last_seen_at = excluded.last_seen_at
-    `, userId, now, now);
+    `, userId, username ?? null, now, now);
+  }
+
+  private setUsername(
+    userId?: number,
+    username?: string
+  ): void {
+    if (
+      typeof userId !== "number" ||
+      typeof username !== "string" ||
+      !username
+    ) {
+      throw new Error("Invalid username");
+    }
+    this.ctx.storage.sql.exec(`
+      UPDATE stats_users
+      SET username = ?
+      WHERE user_id = ?
+    `, username, userId);
   }
 
   private getStats(): {
@@ -344,7 +376,7 @@ export class StatsStore extends DurableObject<Env> {
     `).one().count;
     const users = this.ctx.storage.sql.exec<UserRow>(`
       SELECT
-        user_id, first_seen_at, last_seen_at,
+        user_id, username, first_seen_at, last_seen_at,
         collection_count, pack_count, sticker_count
       FROM stats_users
       ORDER BY last_seen_at DESC
@@ -367,18 +399,19 @@ export class StatsStore extends DurableObject<Env> {
     }
     const user = this.ctx.storage.sql.exec<UserRow>(`
       SELECT
-        user_id, first_seen_at, last_seen_at,
+        user_id, username, first_seen_at, last_seen_at,
         collection_count, pack_count, sticker_count
       FROM stats_users
       WHERE user_id = ?
     `, userId).toArray()[0] ?? null;
     const collections = this.ctx.storage.sql.exec<CollectionRow>(`
       SELECT
-        collection_id, user_id, title, recorded_at,
-        pack_count, sticker_count, static_count,
-        animated_count, video_count, packs_json, stickers_json
-      FROM stats_collections
-      WHERE user_id = ?
+        c.collection_id, c.user_id, u.username, c.title, c.recorded_at,
+        c.pack_count, c.sticker_count, c.static_count,
+        c.animated_count, c.video_count, c.packs_json, c.stickers_json
+      FROM stats_collections c
+      LEFT JOIN stats_users u ON u.user_id = c.user_id
+      WHERE c.user_id = ?
       ORDER BY recorded_at DESC
     `, userId).toArray();
 
@@ -397,10 +430,11 @@ export class StatsStore extends DurableObject<Env> {
     `).one().count;
     const collections = this.ctx.storage.sql.exec<CollectionRow>(`
       SELECT
-        collection_id, user_id, title, recorded_at,
-        pack_count, sticker_count, static_count,
-        animated_count, video_count, packs_json, stickers_json
-      FROM stats_collections
+        c.collection_id, c.user_id, u.username, c.title, c.recorded_at,
+        c.pack_count, c.sticker_count, c.static_count,
+        c.animated_count, c.video_count, c.packs_json, c.stickers_json
+      FROM stats_collections c
+      LEFT JOIN stats_users u ON u.user_id = c.user_id
       ORDER BY recorded_at DESC
       LIMIT ? OFFSET ?
     `, limit, (safePage - 1) * limit).toArray();
@@ -416,11 +450,12 @@ export class StatsStore extends DurableObject<Env> {
     if (!collectionId) return null;
     return this.ctx.storage.sql.exec<CollectionRow>(`
       SELECT
-        collection_id, user_id, title, recorded_at,
-        pack_count, sticker_count, static_count,
-        animated_count, video_count, packs_json, stickers_json
-      FROM stats_collections
-      WHERE collection_id = ?
+        c.collection_id, c.user_id, u.username, c.title, c.recorded_at,
+        c.pack_count, c.sticker_count, c.static_count,
+        c.animated_count, c.video_count, c.packs_json, c.stickers_json
+      FROM stats_collections c
+      LEFT JOIN stats_users u ON u.user_id = c.user_id
+      WHERE c.collection_id = ?
     `, collectionId).toArray()[0] ?? null;
   }
 

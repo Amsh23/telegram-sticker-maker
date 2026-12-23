@@ -57,6 +57,7 @@ const BOT_COMMANDS = [
 
 interface StatsUserRow {
   user_id: number;
+  username: string | null;
   first_seen_at: number;
   last_seen_at: number;
   collection_count: number;
@@ -67,6 +68,7 @@ interface StatsUserRow {
 interface StatsCollectionRow {
   collection_id: string;
   user_id: number;
+  username: string | null;
   title: string;
   recorded_at: number;
   pack_count: number;
@@ -219,8 +221,11 @@ export class StickerSession extends DurableObject<Env> {
     const userId =
       update.message?.from?.id ??
       update.callback_query?.from.id;
+    const username =
+      update.message?.from?.username ??
+      update.callback_query?.from.username;
     if (userId) {
-      await this.touchStats(userId);
+      await this.touchStats(userId, username);
     }
 
     if (update.message) {
@@ -233,7 +238,10 @@ export class StickerSession extends DurableObject<Env> {
     }
   }
 
-  private async touchStats(userId: number): Promise<void> {
+  private async touchStats(
+    userId: number,
+    username?: string
+  ): Promise<void> {
     try {
       const stub = this.env.STATS.get(
         this.env.STATS.idFromName("global")
@@ -243,7 +251,11 @@ export class StickerSession extends DurableObject<Env> {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "touch", user_id: userId })
+          body: JSON.stringify({
+            action: "touch",
+            user_id: userId,
+            username
+          })
         }
       );
       if (!response.ok) throw new Error("Stats touch failed");
@@ -1319,6 +1331,13 @@ export class StickerSession extends DurableObject<Env> {
       );
       return;
     }
+    if (data.startsWith("admin_view_col_")) {
+      await this.viewAdminCollectionStickers(
+        chatId,
+        data.slice("admin_view_col_".length)
+      );
+      return;
+    }
 
     await this.sendMessage(
       chatId,
@@ -1403,9 +1422,20 @@ export class StickerSession extends DurableObject<Env> {
         (active.title ? ` • ${active.title}` : "")
       : "\nفعلی: هیچ collection فعالی";
 
+    const username =
+      result.user.username ??
+      await this.lookupUsername(userId);
+    if (username && !result.user.username) {
+      await this.fetchStats("set_username", {
+        user_id: userId,
+        username
+      });
+    }
+
     await this.sendMessage(
       chatId,
       `👤 یوزر ${userId}\n\n` +
+        `نام یوزر: ${username ? `@${username}` : "نامشخص"}\n` +
         `مجموعه‌ها: ${result.user.collection_count}\n` +
         `پک‌ها: ${result.user.pack_count}\n` +
         `استیکرها: ${result.user.sticker_count}\n` +
@@ -1464,11 +1494,15 @@ export class StickerSession extends DurableObject<Env> {
       `#${sticker.position + 1} ${sticker.format} ${sticker.emoji}`
     ).join("\n");
 
+    const username =
+      collection.username ??
+      await this.lookupUsername(collection.user_id);
+
     await this.sendMessage(
       chatId,
       `🎨 مجموعه ${collection.title || "بدون عنوان"}\n\n` +
         `ID: ${collection.collection_id}\n` +
-        `یوزر: ${collection.user_id}\n` +
+        `یوزر: ${username ? `@${username}` : collection.user_id}\n` +
         `تاریخ: ${formatTimestamp(collection.recorded_at)}\n` +
         `پک‌ها: ${collection.pack_count}\n` +
         `استیکرها: ${collection.sticker_count}\n` +
@@ -1568,6 +1602,82 @@ export class StickerSession extends DurableObject<Env> {
       `admin-collection-${Date.now()}.json`,
       JSON.stringify(collection, null, 2)
     );
+  }
+
+  private async viewAdminCollectionStickers(
+    chatId: number,
+    collectionId: string
+  ): Promise<void> {
+    const collection = await this.fetchStats(
+      "get_collection",
+      { collection_id: collectionId }
+    ) as StatsCollectionRow | null;
+
+    if (!collection) {
+      await this.sendMessage(
+        chatId,
+        "مجموعه پیدا نشد.",
+        adminDashboardMenu()
+      );
+      return;
+    }
+
+    const stickers = parseJsonArray(collection.stickers_json) as
+      StickerItem[];
+    if (stickers.length === 0) {
+      await this.sendMessage(
+        chatId,
+        "این مجموعه استیکر ذخیره‌شده‌ای ندارد.",
+        adminDetailMenu("collection", collectionId)
+      );
+      return;
+    }
+
+    await this.sendMessage(
+      chatId,
+      `▶️ در حال ارسال ${stickers.length} استیکر مجموعه «${collection.title || "بدون عنوان"}»...`,
+      adminDetailMenu("collection", collectionId)
+    );
+
+    let sent = 0;
+    const failed: number[] = [];
+    for (const sticker of stickers) {
+      try {
+        await this.api.sendSticker(chatId, sticker.file_id);
+        sent++;
+      } catch (error) {
+        if (error instanceof TelegramApiError) {
+          logError("admin_send_sticker_failed", error);
+        } else {
+          throw error;
+        }
+        failed.push(sticker.position + 1);
+      }
+    }
+
+    await this.sendMessage(
+      chatId,
+      `✅ ارسال تمام شد.\nارسال‌شده: ${sent}\nناموفق: ${failed.length}` +
+        (failed.length
+          ? `\nشماره‌های ناموفق: ${failed.join(", ")}`
+          : "")
+    );
+  }
+
+  private async lookupUsername(
+    userId: number
+  ): Promise<string | null> {
+    try {
+      const chat = await this.api.getChat(userId);
+      return chat.username ?? null;
+    } catch (error) {
+      if (error instanceof TelegramApiError) {
+        logError("admin_lookup_username_failed", error);
+      } else {
+        throw error;
+      }
+      return null;
+    }
   }
 
   private async fetchStats(

@@ -264,6 +264,21 @@ export class TelegramApi {
     return this.callMultipart("sendDocument", form);
   }
 
+  sendSticker(chatId: number, sticker: string): Promise<unknown> {
+    return this.call("sendSticker", {
+      chat_id: chatId,
+      sticker
+    });
+  }
+
+  getChat(chatId: number): Promise<{
+    id: number;
+    username?: string;
+    first_name?: string;
+  }> {
+    return this.call("getChat", { chat_id: chatId });
+  }
+
   getStickerSet(name: string): Promise<TelegramStickerSet> {
     return this.call("getStickerSet", { name });
   }
