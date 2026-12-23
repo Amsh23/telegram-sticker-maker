@@ -1779,11 +1779,21 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
 
-    const stickers = collection
+    let stickers = collection
       ? parseJsonArray(collection.stickers_json) as StickerItem[]
       : snapshot?.session?.collection_id === collectionId
         ? snapshot.stickers
         : [];
+
+    if (
+      stickers.length === 0 &&
+      completedPack
+    ) {
+      const set = await this.api.getStickerSet(
+        completedPack.pack_name
+      );
+      stickers = stickerSetToItems(set.stickers, 0);
+    }
     if (stickers.length === 0) {
       await this.sendMessage(
         chatId,
