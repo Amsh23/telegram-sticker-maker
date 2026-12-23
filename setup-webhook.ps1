@@ -1,4 +1,4 @@
-
+﻿
 $ErrorActionPreference = "Stop"
 
 $envFile = Join-Path $PSScriptRoot ".env"
