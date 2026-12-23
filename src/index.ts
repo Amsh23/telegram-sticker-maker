@@ -1542,17 +1542,19 @@ export class StickerSession extends DurableObject<Env> {
       });
     }
 
-    const packs = result.collections.flatMap(collection =>
-      parseJsonArray(collection.packs_json) as
-        CompletedPackRecord[]
-    );
+    const packs = snapshot.completed_packs.length
+      ? snapshot.completed_packs
+      : result.collections.flatMap(collection =>
+          parseJsonArray(collection.packs_json) as
+            CompletedPackRecord[]
+        );
     const packLines = packs.slice(0, 8).map(pack =>
       `• ${pack.title} — ${pack.sticker_count} استیکر\n${pack.link}`
     );
-    const collectionLines = result.collections.slice(0, 8).map(
-      collection =>
-        `• ${collection.title || "بدون عنوان"} — ` +
-        `${collection.sticker_count} استیکر`
+    const collectionLines = packs.slice(0, 8).map(
+      pack =>
+        `• ${pack.title || "بدون عنوان"} — ` +
+        `${pack.sticker_count} استیکر`
     );
 
     await this.sendMessage(
@@ -1572,7 +1574,7 @@ export class StickerSession extends DurableObject<Env> {
         (packLines.length
           ? `\n\nپک‌های ساخته‌شده:\n${packLines.join("\n\n")}`
           : ""),
-      adminUserDetailMenu(userId, result.collections)
+      adminUserDetailMenu(userId, packs)
     );
   }
 
@@ -1608,7 +1610,17 @@ export class StickerSession extends DurableObject<Env> {
       { collection_id: collectionId }
     ) as StatsCollectionRow | null;
 
-    if (!collection) {
+    const parsedUserId = parseCollectionUserId(collectionId);
+    const snapshot = parsedUserId
+      ? await this.fetchUserAdmin(parsedUserId, {
+          action: "get"
+        }) as AdminSnapshot
+      : null;
+    const completedPack = snapshot?.completed_packs.find(
+      pack => pack.collection_id === collectionId
+    );
+
+    if (!collection && !completedPack) {
       await this.sendMessage(
         chatId,
         "مجموعه پیدا نشد.",
@@ -1617,29 +1629,35 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
 
-    const stickers = parseJsonArray(collection.stickers_json) as
-      StickerItem[];
+    const stickers = collection
+      ? parseJsonArray(collection.stickers_json) as StickerItem[]
+      : [];
     const preview = stickers.slice(0, 12).map(sticker =>
       `#${sticker.position + 1} ${sticker.format} ${sticker.emoji}`
     ).join("\n");
 
+    const userId = collection?.user_id || parsedUserId || 0;
     const username =
-      collection.username ??
-      await this.lookupUsername(collection.user_id);
+      collection?.username ??
+      (userId ? await this.lookupUsername(userId) : null);
 
     await this.sendMessage(
       chatId,
-      `🎨 مجموعه ${collection.title || "بدون عنوان"}\n\n` +
-        `ID: ${collection.collection_id}\n` +
-        `یوزر: ${username ? `@${username}` : collection.user_id}\n` +
-        `تاریخ: ${formatTimestamp(collection.recorded_at)}\n` +
-        `پک‌ها: ${collection.pack_count}\n` +
-        `استیکرها: ${collection.sticker_count}\n` +
-        `Static: ${collection.static_count} • ` +
-        `Animated: ${collection.animated_count} • ` +
-        `Video: ${collection.video_count}\n\n` +
+      `🎨 مجموعه ${completedPack?.title || collection?.title || "بدون عنوان"}\n\n` +
+        `ID: ${collectionId}\n` +
+        `یوزر: ${username ? `@${username}` : userId || "نامشخص"}\n` +
+        `تاریخ: ${formatTimestamp(
+          collection?.recorded_at ?? completedPack?.created_at ?? 0
+        )}\n` +
+        `پک‌ها: ${collection?.pack_count ?? (completedPack ? 1 : 0)}\n` +
+        `استیکرها: ${collection?.sticker_count ?? completedPack?.sticker_count ?? 0}\n` +
+        `Static: ${collection?.static_count ?? 0} • ` +
+        `Animated: ${collection?.animated_count ?? 0} • ` +
+        `Video: ${collection?.video_count ?? 0}\n` +
+        (completedPack ? `لینک: ${completedPack.link}\n` : "") +
+        "\n" +
         (preview || "استیکری ثبت نشده است."),
-      adminDetailMenu("collection", collection.collection_id)
+      adminDetailMenu("collection", collectionId)
     );
   }
 
@@ -1742,7 +1760,17 @@ export class StickerSession extends DurableObject<Env> {
       { collection_id: collectionId }
     ) as StatsCollectionRow | null;
 
-    if (!collection) {
+    const parsedUserId = parseCollectionUserId(collectionId);
+    const snapshot = parsedUserId
+      ? await this.fetchUserAdmin(parsedUserId, {
+          action: "get"
+        }) as AdminSnapshot
+      : null;
+    const completedPack = snapshot?.completed_packs.find(
+      pack => pack.collection_id === collectionId
+    );
+
+    if (!collection && !completedPack) {
       await this.sendMessage(
         chatId,
         "مجموعه پیدا نشد.",
@@ -1751,8 +1779,11 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
 
-    const stickers = parseJsonArray(collection.stickers_json) as
-      StickerItem[];
+    const stickers = collection
+      ? parseJsonArray(collection.stickers_json) as StickerItem[]
+      : snapshot?.session?.collection_id === collectionId
+        ? snapshot.stickers
+        : [];
     if (stickers.length === 0) {
       await this.sendMessage(
         chatId,
@@ -1764,7 +1795,7 @@ export class StickerSession extends DurableObject<Env> {
 
     await this.sendMessage(
       chatId,
-      `▶️ در حال ارسال ${stickers.length} استیکر مجموعه «${collection.title || "بدون عنوان"}»...`,
+      `▶️ در حال ارسال ${stickers.length} استیکر مجموعه «${completedPack?.title || collection?.title || "بدون عنوان"}»...`,
       adminDetailMenu("collection", collectionId)
     );
 
@@ -2066,6 +2097,14 @@ function parseJsonArray(value: string): unknown[] {
   } catch {
     throw new Error("Invalid stored admin JSON");
   }
+}
+
+function parseCollectionUserId(collectionId: string): number | null {
+  const prefix = collectionId.split("-", 1)[0];
+  const userId = Number(prefix);
+  return Number.isSafeInteger(userId) && userId > 0
+    ? userId
+    : null;
 }
 
 function isDuplicateStickerError(error: unknown): boolean {

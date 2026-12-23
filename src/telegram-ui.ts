@@ -356,17 +356,17 @@ export function adminDetailMenu(
 
 export function adminUserDetailMenu(
   userId: number,
-  collections: Array<{
+  packs: Array<{
     collection_id: string;
     title: string;
     sticker_count: number;
   }>
 ): InlineKeyboardMarkup {
-  const rows = collections.slice(0, 8).map(collection => [{
+  const rows = packs.slice(0, 8).map(pack => [{
     text:
-      `🎨 ${collection.title || "بدون عنوان"} • ` +
-      `${collection.sticker_count} استیکر`,
-    callback_data: `admin_col_${collection.collection_id}`
+      `🎨 ${pack.title || "بدون عنوان"} • ` +
+      `${pack.sticker_count} استیکر`,
+    callback_data: `admin_col_${pack.collection_id}`
   }]);
 
   rows.push([
