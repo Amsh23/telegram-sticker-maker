@@ -1590,11 +1590,67 @@ export class StickerSession extends DurableObject<Env> {
       pages: number;
     };
 
+    const userIds = [
+      ...new Set(result.collections.map(collection =>
+        collection.user_id ||
+        parseCollectionUserId(collection.collection_id)
+      ).filter((userId): userId is number => userId !== null))
+    ];
+    const snapshots = await runWithConcurrency(
+      userIds,
+      8,
+      async userId => ({
+        userId,
+        snapshot: await this.fetchUserAdmin(userId, {
+          action: "get"
+        }) as AdminSnapshot
+      })
+    );
+    const snapshotByUser = new Map(
+      snapshots.map(result => [result.userId, result.snapshot])
+    );
+
+    const enrichedCollections = result.collections.map(collection => {
+      const userId =
+        collection.user_id ||
+        parseCollectionUserId(collection.collection_id);
+      const snapshot = userId
+        ? snapshotByUser.get(userId)
+        : undefined;
+      const storedPacks = parseJsonArray(
+        collection.packs_json
+      ) as CompletedPackRecord[];
+      const completedPack =
+        snapshot?.completed_packs.find(pack =>
+          pack.collection_id === collection.collection_id
+        ) ??
+        storedPacks.find(pack =>
+          pack.collection_id === collection.collection_id
+        );
+      const activeSession =
+        snapshot?.session?.collection_id === collection.collection_id
+          ? snapshot.session
+          : null;
+
+      return {
+        ...collection,
+        title:
+          collection.title ||
+          completedPack?.title ||
+          activeSession?.title ||
+          "",
+        sticker_count:
+          collection.sticker_count ||
+          completedPack?.sticker_count ||
+          (activeSession ? snapshot?.stickers.length ?? 0 : 0)
+      };
+    });
+
     await this.sendMessage(
       chatId,
       `🎨 مجموعه‌های ثبت‌شده\n\nصفحه ${result.page}/${result.pages}`,
       adminCollectionsMenu(
-        result.collections,
+        enrichedCollections,
         result.page,
         result.pages
       )
@@ -1616,9 +1672,17 @@ export class StickerSession extends DurableObject<Env> {
           action: "get"
         }) as AdminSnapshot
       : null;
-    const completedPack = snapshot?.completed_packs.find(
-      pack => pack.collection_id === collectionId
-    );
+    const storedPacks = collection
+      ? parseJsonArray(collection.packs_json) as
+        CompletedPackRecord[]
+      : [];
+    const completedPack =
+      snapshot?.completed_packs.find(pack =>
+        pack.collection_id === collectionId
+      ) ??
+      storedPacks.find(pack =>
+        pack.collection_id === collectionId
+      );
 
     if (!collection && !completedPack) {
       await this.sendMessage(
@@ -1629,9 +1693,21 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
 
-    const stickers = collection
+    let stickers = collection
       ? parseJsonArray(collection.stickers_json) as StickerItem[]
-      : [];
+      : snapshot?.session?.collection_id === collectionId
+        ? snapshot.stickers
+        : [];
+
+    if (
+      stickers.length === 0 &&
+      completedPack
+    ) {
+      const set = await this.api.getStickerSet(
+        completedPack.pack_name
+      );
+      stickers = stickerSetToItems(set.stickers, 0);
+    }
     const preview = stickers.slice(0, 12).map(sticker =>
       `#${sticker.position + 1} ${sticker.format} ${sticker.emoji}`
     ).join("\n");
@@ -1649,8 +1725,8 @@ export class StickerSession extends DurableObject<Env> {
         `تاریخ: ${formatTimestamp(
           collection?.recorded_at ?? completedPack?.created_at ?? 0
         )}\n` +
-        `پک‌ها: ${collection?.pack_count ?? (completedPack ? 1 : 0)}\n` +
-        `استیکرها: ${collection?.sticker_count ?? completedPack?.sticker_count ?? 0}\n` +
+        `پک‌ها: ${collection?.pack_count || (completedPack ? 1 : 0)}\n` +
+        `استیکرها: ${collection?.sticker_count || completedPack?.sticker_count || stickers.length}\n` +
         `Static: ${collection?.static_count ?? 0} • ` +
         `Animated: ${collection?.animated_count ?? 0} • ` +
         `Video: ${collection?.video_count ?? 0}\n` +
