@@ -354,6 +354,37 @@ export function adminDetailMenu(
   };
 }
 
+export function adminUserDetailMenu(
+  userId: number,
+  collections: Array<{
+    collection_id: string;
+    title: string;
+    sticker_count: number;
+  }>
+): InlineKeyboardMarkup {
+  const rows = collections.slice(0, 8).map(collection => [{
+    text:
+      `🎨 ${collection.title || "بدون عنوان"} • ` +
+      `${collection.sticker_count} استیکر`,
+    callback_data: `admin_col_${collection.collection_id}`
+  }]);
+
+  rows.push([
+    {
+      text: "📄 خروجی JSON",
+      callback_data: `admin_export_user_${userId}`
+    },
+    {
+      text: "🗑 حذف",
+      callback_data: `admin_delete_user_${userId}`
+    }
+  ]);
+  rows.push([{ text: "👥 کاربران", callback_data: "admin_users" }]);
+  rows.push([{ text: "🏠 داشبورد", callback_data: "admin" }]);
+
+  return { inline_keyboard: rows };
+}
+
 export function adminConfirmMenu(
   kind: "user" | "collection",
   id: number | string

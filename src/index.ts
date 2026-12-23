@@ -17,6 +17,7 @@ import {
   adminDashboardMenu,
   adminDetailMenu,
   adminUsersMenu,
+  adminUserDetailMenu,
   addModeMenu,
   backMenu,
   confirmNewPack,
@@ -1541,6 +1542,19 @@ export class StickerSession extends DurableObject<Env> {
       });
     }
 
+    const packs = result.collections.flatMap(collection =>
+      parseJsonArray(collection.packs_json) as
+        CompletedPackRecord[]
+    );
+    const packLines = packs.slice(0, 8).map(pack =>
+      `• ${pack.title} — ${pack.sticker_count} استیکر\n${pack.link}`
+    );
+    const collectionLines = result.collections.slice(0, 8).map(
+      collection =>
+        `• ${collection.title || "بدون عنوان"} — ` +
+        `${collection.sticker_count} استیکر`
+    );
+
     await this.sendMessage(
       chatId,
       `👤 یوزر ${userId}\n\n` +
@@ -1551,8 +1565,14 @@ export class StickerSession extends DurableObject<Env> {
         `اولین فعالیت: ${formatTimestamp(result.user.first_seen_at)}\n` +
         `آخرین فعالیت: ${formatTimestamp(result.user.last_seen_at)}\n` +
         `تاریخچه تکمیل‌شده: ${snapshot.completed_packs.length}` +
-        activeText,
-      adminDetailMenu("user", userId)
+        activeText +
+        (collectionLines.length
+          ? `\n\nمجموعه‌های ثبت‌شده:\n${collectionLines.join("\n")}`
+          : "\n\nمجموعه ثبت‌شده‌ای برای این یوزر وجود ندارد.") +
+        (packLines.length
+          ? `\n\nپک‌های ساخته‌شده:\n${packLines.join("\n\n")}`
+          : ""),
+      adminUserDetailMenu(userId, result.collections)
     );
   }
 

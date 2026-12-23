@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   addModeMenu,
   adminDashboardMenu,
-  adminDetailMenu
+  adminDetailMenu,
+  adminUserDetailMenu
 } from "../src/telegram-ui";
 
 describe("admin and add menus", () => {
@@ -34,5 +35,17 @@ describe("admin and add menus", () => {
     expect(adminDetailMenu("collection", "collection-id")
       .inline_keyboard.flat().map(button => button.callback_data)
     ).toContain("admin_view_col_collection-id");
+  });
+
+  it("adds collection buttons to the user detail menu", () => {
+    const menu = adminUserDetailMenu(123, [{
+      collection_id: "collection-1",
+      title: "Test pack",
+      sticker_count: 12
+    }]);
+
+    expect(menu.inline_keyboard.flat().map(button =>
+      button.callback_data
+    )).toContain("admin_col_collection-1");
   });
 });
