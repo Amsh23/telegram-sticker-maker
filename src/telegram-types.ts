@@ -12,6 +12,7 @@ export type Language = "fa" | "en";
 export type PackFormat = StickerFormat | "mixed";
 export type StickerType = "regular" | "mask" | "custom_emoji";
 export type CollectionMode = "create" | "append";
+export type StickerImportMode = "whole" | "individual";
 export type CollectionPhase =
   | "collecting"
   | "finalizing"
@@ -74,6 +75,7 @@ export interface SessionRecord {
   waiting_for_title: boolean;
   waiting_for_pack_link: boolean;
   mode: CollectionMode;
+  import_mode: StickerImportMode;
   target_pack_name: string | null;
   target_pack_title: string | null;
   target_pack_format: PackFormat | null;

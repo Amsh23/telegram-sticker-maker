@@ -4,6 +4,7 @@ import type {
   CollectionPhase,
   Language,
   PackFormat,
+  StickerImportMode,
   PackPartRecord,
   SessionRecord,
   StickerFormat,
@@ -19,6 +20,7 @@ interface SessionRow {
   waiting_for_title: number;
   waiting_for_pack_link: number;
   mode: CollectionMode;
+  import_mode: StickerImportMode;
   target_pack_name: string | null;
   target_pack_title: string | null;
   target_pack_format: PackFormat | null;
@@ -97,6 +99,7 @@ export class SessionStore {
         waiting_for_title INTEGER NOT NULL DEFAULT 0,
         waiting_for_pack_link INTEGER NOT NULL DEFAULT 0,
         mode TEXT NOT NULL DEFAULT 'create',
+        import_mode TEXT NOT NULL DEFAULT 'whole',
         target_pack_name TEXT,
         target_pack_title TEXT,
         target_pack_format TEXT,
@@ -115,6 +118,11 @@ export class SessionStore {
       "session",
       "mode",
       "TEXT NOT NULL DEFAULT 'create'"
+    );
+    this.ensureColumn(
+      "session",
+      "import_mode",
+      "TEXT NOT NULL DEFAULT 'whole'"
     );
     this.ensureColumn(
       "session",
@@ -203,11 +211,11 @@ export class SessionStore {
         INSERT OR IGNORE INTO session (
           user_id, chat_id, collection_id, title,
           waiting_for_title, waiting_for_pack_link,
-          mode, target_pack_name,
+          mode, import_mode, target_pack_name,
           target_pack_title, target_pack_format,
           target_pack_sticker_count, phase,
           last_activity, created_at, updated_at, success_sent
-        ) VALUES (?, ?, ?, ?, ?, 0, 'create', NULL, NULL, NULL, NULL,
+        ) VALUES (?, ?, ?, ?, ?, 0, 'create', 'whole', NULL, NULL, NULL, NULL,
           'collecting', ?, ?, ?, 0)
       `,
         legacy.userId,
@@ -243,7 +251,7 @@ export class SessionStore {
       SELECT
         user_id, chat_id, collection_id, title,
         waiting_for_title, waiting_for_pack_link,
-        mode, target_pack_name,
+        mode, import_mode, target_pack_name,
         target_pack_title, target_pack_format,
         target_pack_sticker_count, phase,
         last_activity,
@@ -263,6 +271,7 @@ export class SessionStore {
       waitingForTitle?: boolean;
       waitingForPackLink?: boolean;
       mode?: CollectionMode;
+      importMode?: StickerImportMode;
       targetPack?: CompletedPackRecord;
     } = {}
   ): SessionRecord {
@@ -270,6 +279,7 @@ export class SessionStore {
     const collectionId =
       `${userId}-${now}-${randomSuffix()}`;
     const mode = options.mode ?? "create";
+    const importMode = options.importMode ?? "whole";
     const targetPack = options.targetPack;
     const waitingForTitle =
       mode === "append"
@@ -286,11 +296,11 @@ export class SessionStore {
         INSERT INTO session (
           user_id, chat_id, collection_id, title,
           waiting_for_title, waiting_for_pack_link,
-          mode, target_pack_name,
+          mode, import_mode, target_pack_name,
           target_pack_title, target_pack_format,
           target_pack_sticker_count, phase,
           last_activity, created_at, updated_at, success_sent
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting',
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting',
           ?, ?, ?, 0)
       `,
         userId,
@@ -302,6 +312,7 @@ export class SessionStore {
         waitingForTitle ? 1 : 0,
         waitingForPackLink ? 1 : 0,
         mode,
+        importMode,
         targetPack?.pack_name ?? null,
         targetPack?.title ?? null,
         targetPack?.format ?? null,
@@ -322,6 +333,20 @@ export class SessionStore {
       SET title = ?, waiting_for_title = 0,
           last_activity = ?, updated_at = ?
     `, title, now, now);
+
+    return this.getSession()!;
+  }
+
+  incrementTargetPackStickerCount(): SessionRecord {
+    const now = Date.now();
+    this.storage.sql.exec(`
+      UPDATE session
+      SET
+        target_pack_sticker_count =
+          COALESCE(target_pack_sticker_count, 0) + 1,
+        last_activity = ?,
+        updated_at = ?
+    `, now, now);
 
     return this.getSession()!;
   }
@@ -789,6 +814,8 @@ function deserializeSession(row: SessionRow): SessionRecord {
     waiting_for_title: row.waiting_for_title === 1,
     waiting_for_pack_link: row.waiting_for_pack_link === 1,
     mode: row.mode,
+    import_mode:
+      row.import_mode === "individual" ? "individual" : "whole",
     target_pack_name: row.target_pack_name,
     target_pack_title: row.target_pack_title,
     target_pack_format: row.target_pack_format,

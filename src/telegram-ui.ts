@@ -34,6 +34,26 @@ export function mainMenu(language: Language): InlineKeyboardMarkup {
   };
 }
 
+export function addModeMenu(language: Language): InlineKeyboardMarkup {
+  const fa = language === "fa";
+  return {
+    inline_keyboard: [
+      [{
+        text: fa ? "📦 افزودن کل پک" : "📦 Add whole pack",
+        callback_data: "add_whole"
+      }],
+      [{
+        text: fa ? "🖼 افزودن تکی" : "🖼 Add individually",
+        callback_data: "add_single"
+      }],
+      [{
+        text: fa ? "🏠 منوی اصلی" : "🏠 Main menu",
+        callback_data: "main"
+      }]
+    ]
+  };
+}
+
 export function confirmNewPack(language: Language): InlineKeyboardMarkup {
   const fa = language === "fa";
   return {
@@ -225,8 +245,7 @@ export function adminDashboardMenu(): InlineKeyboardMarkup {
       [
         { text: "👥 کاربران", callback_data: "admin_users" },
         { text: "🎨 مجموعه‌ها", callback_data: "admin_collections" }
-      ],
-      [{ text: "🔄 بروزرسانی", callback_data: "admin_refresh" }]
+      ]
     ]
   };
 }

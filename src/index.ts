@@ -3,6 +3,7 @@ import {
   PackBuilder,
   detectFormat,
   parseStickerPackLink,
+  runWithConcurrency,
   stickerSetToItems,
   validateTitle
 } from "./pack-builder";
@@ -16,6 +17,7 @@ import {
   adminDashboardMenu,
   adminDetailMenu,
   adminUsersMenu,
+  addModeMenu,
   backMenu,
   confirmNewPack,
   completedPacksMenu,
@@ -34,6 +36,7 @@ import type {
   Language,
   SessionRecord,
   StickerItem,
+  StickerImportMode,
   TelegramCallbackQuery,
   TelegramMessage,
   TelegramUpdate
@@ -51,8 +54,7 @@ const BOT_COMMANDS = [
   { command: "help", description: "راهنما" },
   { command: "settings", description: "تنظیمات" },
   { command: "status", description: "وضعیت فعلی" },
-  { command: "admin", description: "پنل مدیریت ادمین" },
-  { command: "adminstats", description: "آمار سراسری admin" }
+  { command: "admin", description: "پنل مدیریت ادمین" }
 ];
 
 interface StatsUserRow {
@@ -284,7 +286,11 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
     if (command === "/add") {
-      await this.startLinkAdd(userId, chatId);
+      await this.sendMessage(
+        chatId,
+        "روش افزودن را انتخاب کن:",
+        addModeMenu(this.language(chatId))
+      );
       return;
     }
     if (command === "/done") {
@@ -305,10 +311,6 @@ export class StickerSession extends DurableObject<Env> {
     }
     if (command === "/export") {
       await this.exportHistory(chatId);
-      return;
-    }
-    if (command === "/adminstats") {
-      await this.showAdminPanel(chatId);
       return;
     }
     if (command === "/admin") {
@@ -424,7 +426,17 @@ export class StickerSession extends DurableObject<Env> {
         await this.resetCollection(userId, chatId);
         break;
       case "add_link":
-        await this.startLinkAdd(userId, chatId);
+        await this.sendMessage(
+          chatId,
+          "روش افزودن را انتخاب کن:",
+          addModeMenu(this.language(chatId))
+        );
+        break;
+      case "add_whole":
+        await this.startLinkAdd(userId, chatId, "whole");
+        break;
+      case "add_single":
+        await this.startLinkAdd(userId, chatId, "individual");
         break;
       case "done":
         await this.finishCollection(chatId);
@@ -517,7 +529,8 @@ export class StickerSession extends DurableObject<Env> {
 
   private async startLinkAdd(
     userId: number,
-    chatId: number
+    chatId: number,
+    importMode: StickerImportMode
   ): Promise<void> {
     const current = this.store.getSession();
 
@@ -546,6 +559,7 @@ export class StickerSession extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     this.store.resetSession(userId, chatId, {
       mode: "append",
+      importMode,
       waitingForPackLink: true
     });
 
@@ -802,6 +816,18 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
 
+    if (
+      session.mode === "append" &&
+      session.import_mode === "individual"
+    ) {
+      await this.addStickerIndividually(
+        session,
+        chatId,
+        sticker
+      );
+      return;
+    }
+
     if (sticker.type && sticker.type !== "regular") {
       await this.sendMessage(
         chatId,
@@ -811,7 +837,10 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
 
-    if (sticker.set_name) {
+    if (
+      sticker.set_name &&
+      session.import_mode === "whole"
+    ) {
       await this.importStickerSet(
         chatId,
         session,
@@ -869,6 +898,78 @@ export class StickerSession extends DurableObject<Env> {
     );
   }
 
+  private async addStickerIndividually(
+    session: SessionRecord,
+    chatId: number,
+    sticker: NonNullable<TelegramMessage["sticker"]>
+  ): Promise<void> {
+    if (sticker.type && sticker.type !== "regular") {
+      await this.sendMessage(
+        chatId,
+        this.t(chatId, "sticker_not_regular"),
+        this.back(chatId)
+      );
+      return;
+    }
+
+    const targetPackName = session.target_pack_name;
+    if (!targetPackName) {
+      throw new Error("Target sticker pack is missing");
+    }
+
+    const existingCount =
+      session.target_pack_sticker_count ?? 0;
+    if (existingCount >= 120) {
+      await this.sendMessage(
+        chatId,
+        this.t(chatId, "limit_reached"),
+        this.back(chatId)
+      );
+      return;
+    }
+
+    const format = detectFormat(sticker);
+    const item: StickerItem = {
+      file_id: sticker.file_id,
+      unique_id: sticker.file_unique_id,
+      format,
+      emoji: sticker.emoji || "✨",
+      position: existingCount
+    };
+
+    try {
+      await this.api.addStickerToSet(
+        session.user_id,
+        targetPackName,
+        {
+          sticker: item.file_id,
+          format: item.format,
+          emoji_list: [item.emoji]
+        }
+      );
+    } catch (error) {
+      if (isDuplicateStickerError(error)) {
+        await this.sendMessage(
+          chatId,
+          this.t(chatId, "duplicate_sticker"),
+          this.back(chatId)
+        );
+        return;
+      }
+      throw error;
+    }
+
+    const updated = this.store.incrementTargetPackStickerCount();
+    await this.sendMessage(
+      chatId,
+      this.t(chatId, "sticker_added", {
+        count: updated.target_pack_sticker_count ?? 1,
+        format: formatLabel(item.format, this.language(chatId))
+      }),
+      this.back(chatId)
+    );
+  }
+
   private async importStickerSet(
     chatId: number,
     session: SessionRecord,
@@ -919,6 +1020,14 @@ export class StickerSession extends DurableObject<Env> {
       const result = this.store.addStickers(candidates);
 
       if (result.added > 0) {
+        if (
+          session.mode === "append" &&
+          session.import_mode === "whole"
+        ) {
+          await this.finishCollection(chatId);
+          return;
+        }
+
         await this.ctx.storage.setAlarm(Date.now() + 10_000);
       }
 
@@ -1247,7 +1356,7 @@ export class StickerSession extends DurableObject<Env> {
       return;
     }
 
-    if (data === "admin" || data === "admin_refresh") {
+    if (data === "admin") {
       await this.showAdminPanel(chatId);
       return;
     }
@@ -1639,21 +1748,27 @@ export class StickerSession extends DurableObject<Env> {
       adminDetailMenu("collection", collectionId)
     );
 
-    let sent = 0;
-    const failed: number[] = [];
-    for (const sticker of stickers) {
-      try {
-        await this.api.sendSticker(chatId, sticker.file_id);
-        sent++;
-      } catch (error) {
-        if (error instanceof TelegramApiError) {
-          logError("admin_send_sticker_failed", error);
-        } else {
-          throw error;
+    const results = await runWithConcurrency(
+      stickers,
+      8,
+      async sticker => {
+        try {
+          await this.api.sendSticker(chatId, sticker.file_id);
+          return { success: true, position: sticker.position + 1 };
+        } catch (error) {
+          if (error instanceof TelegramApiError) {
+            logError("admin_send_sticker_failed", error);
+          } else {
+            throw error;
+          }
+          return { success: false, position: sticker.position + 1 };
         }
-        failed.push(sticker.position + 1);
       }
-    }
+    );
+    const failed = results
+      .filter(result => !result.success)
+      .map(result => result.position);
+    const sent = results.length - failed.length;
 
     await this.sendMessage(
       chatId,
@@ -1931,6 +2046,19 @@ function parseJsonArray(value: string): unknown[] {
   } catch {
     throw new Error("Invalid stored admin JSON");
   }
+}
+
+function isDuplicateStickerError(error: unknown): boolean {
+  if (!(error instanceof TelegramApiError)) return false;
+  const description = error.message.toLowerCase();
+  return (
+    error.status === 400 &&
+    (
+      description.includes("already added") ||
+      description.includes("already exists") ||
+      description.includes("duplicate")
+    )
+  );
 }
 
 function safeSecretCompare(

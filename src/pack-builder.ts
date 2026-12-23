@@ -227,7 +227,7 @@ export class PackBuilder {
 
     await runWithConcurrency(
       pending,
-      5,
+      20,
       async (sticker) => {
         await this.api.addStickerToSet(
           session.user_id,

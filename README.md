@@ -66,7 +66,6 @@ The production Worker runs on Cloudflare Workers and does not require a local PC
 | `/settings` | Show current interface and collection settings |
 | `/status` | Show current collection status |
 | `/admin` | Open the admin panel (admin user only) |
-| `/adminstats` | Legacy alias for the admin panel |
 
 The main menu contains buttons for new collection, status, count, completed packs, help, and settings.
 
@@ -159,7 +158,7 @@ Before creating a pack:
 1. The generated pack name is stored.
 2. `getStickerSet` checks whether the pack already exists.
 3. Existing stickers are reconciled by `file_unique_id`.
-4. Missing stickers are added with bounded parallelism of five requests.
+4. Missing stickers are added with bounded parallelism of twenty requests.
 5. Creation progress is persisted after each successful add.
 
 This allows the bot to resume after Worker interruption or a lost Telegram response.
@@ -179,10 +178,11 @@ This allows the bot to resume after Worker interruption or a lost Telegram respo
 The bot also accepts a direct pack link:
 
 1. Send `/add` or choose **افزودن به پک**.
-2. Send a link such as `https://t.me/addstickers/PackName_by_BotUsername`.
-3. The bot verifies the pack and its current sticker count.
-4. Forward new stickers.
-5. Send `/done` or wait ten seconds.
+2. Choose **افزودن کل پک** to import a complete source pack, or **افزودن تکی** to add each forwarded sticker directly.
+3. Send a link such as `https://t.me/addstickers/PackName_by_BotUsername`.
+4. The bot verifies the pack and its current sticker count.
+5. In **کل پک** mode, forwarding a sticker from a source set imports the complete set immediately.
+6. In **تکی** mode, each forwarded sticker is added immediately without the ten-second collection delay.
 
 The bot only accepts regular packs. Mask and custom emoji packs are rejected. The Telegram limit of 120 stickers per regular set remains enforced.
 
@@ -200,7 +200,7 @@ Send `/export` or use the export button in `/mypacks`. The bot sends a JSON docu
 
 ### Admin panel
 
-`/admin` is restricted to the Telegram User ID stored in the `ADMIN_USER_ID` Cloudflare secret. The panel lists users and completed collections, shows active collection status, exports full JSON records, and can delete a user or collection after confirmation. `/adminstats` remains available as a legacy alias.
+`/admin` is restricted to the Telegram User ID stored in the `ADMIN_USER_ID` Cloudflare secret. The panel lists users and completed collections, shows active collection status, exports full JSON records, and can delete a user or collection after confirmation.
 
 ### Failed creation
 
